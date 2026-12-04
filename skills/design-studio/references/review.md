@@ -28,4 +28,5 @@ Fix every failed item, render again, and look again.
 7. **Dark theme.** Not an inversion: surfaces step up in lightness, borders stay visible, nothing stays white.
 8. **Overflow.** Nothing scrolls sideways at 390; long paths and URLs truncate or wrap on purpose.
 9. **Consistency.** With a design system: only its tokens. Across screens of one direction: the same shell markup.
-10. **Taste.** No decoration without a job: no gradients, glows or emoji unless the design system asks for them.
+10. **Taste.** No decoration without a job: no gradients, glows or emoji unless the design system asks for them. One button pair, one radius family, one card recipe per draft (`taste.md`).
+11. **Copy.** No banned word, stock line, invented figure, default-cast name or template residue in the rendered text; buttons are a verb and an object; empty, error and confirmation text is written, not stock (`taste.md`).

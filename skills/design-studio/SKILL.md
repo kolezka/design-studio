@@ -9,7 +9,7 @@ description: Use when the user asks to design, redesign, restyle or mock up a pa
 
 You write designs as single-file HTML drafts, look at every render, and show them side by side on a local canvas. Quality comes from real content from the code, one design system once a direction is chosen, and fixing what the renders show. Everything lives in `.design/` in the project, so later sessions continue from there.
 
-The tool is one command with two subcommands: `bun ${CLAUDE_PLUGIN_ROOT}/bin/design-studio shot` and `bun ${CLAUDE_PLUGIN_ROOT}/bin/design-studio canvas`. Below it is written `design-studio`. If the plugin root is not filled in above, it is two folders up from this skill's folder. Formats are in `references/draft-contract.md`, the review checklist in `references/review.md`.
+The tool is one command with two subcommands: `bun ${CLAUDE_PLUGIN_ROOT}/bin/design-studio shot` and `bun ${CLAUDE_PLUGIN_ROOT}/bin/design-studio canvas`. Below it is written `design-studio`. If the plugin root is not filled in above, it is two folders up from this skill's folder. Formats are in `references/draft-contract.md`, the review checklist in `references/review.md`, the taste rules (system, type, colour, copy, sample data) in `references/taste.md`.
 
 ## Select the workspace before reading drafts
 
@@ -21,7 +21,7 @@ In DSH, open the returned `url` with `sidebar_open` after selecting a brief. Use
 
 1. **Context.** Read the target's UI source (the branch that renders), styles and data. Write or refresh `.design/context.md`.
 2. **Baseline.** A screen that exists gets `drafts/<target>/current/v1.html`: today's UI with realistic sample data, since a static file has no backend, covering the same part of the screen as the variants. A screen that does not exist yet has no baseline; start from the shell of the closest existing one.
-3. **Style.** With `.design/design-system.md`, drafts use only its tokens. Without it, each first-round draft may propose a style and records it in `meta.json` `tokens`.
+3. **Style.** With `.design/design-system.md`, drafts use only its tokens. Without it, each first-round draft may propose a style and records it in `meta.json` `tokens`. Read `references/taste.md` before writing any draft; directions use different type pairings and palettes.
 4. **Variants.** Usually 2 or 3. Each has a one-sentence direction that differs in structure (layout, navigation, density, audience), keeps the baseline's content, and shows every state the data has. What the code does not support goes in `proposed`. When creating drafts for a known common variant, assign its `meta.variant` slug explicitly; for a known alternate source, also declare `meta.variantParent` consistently as described in the contract. Neither field is inferred from a draft name or a version parent.
 5. **Render and review.** Run `design-studio shot --all .design`. Exit 4 means a page threw: fix that first. Open each `shots/sheet-*.png`, then the single PNG of anything that looks off, and work through the checklist. After fixes, run `--all` again and look again. Your report describes the images from the last run, never a fix you have not seen rendered.
 6. **Canvas.** In DSH, use the sidebar as described above. Outside DSH, start `design-studio canvas --dir .design` in the background (add `--open` when the user is at this machine). It prints its URL (port 4870, or a free one) once it answers; give that URL and ask which direction to continue. Stop it with the `kill` command it prints.

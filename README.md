@@ -58,6 +58,7 @@ For a quick overview, Claude can also lay all drafts out on one image:
 - Drafts load Tailwind from a CDN, so rendering needs an internet connection.
 - Drafts can run scripts. Only open drafts from sources you trust.
 - Draft quality depends on the model. It was tested with Claude Opus 5.5.
+- The taste rules drafts follow (one system, plain copy, no invented figures) are adapted from [taste-skill](https://github.com/leonxlnx/taste-skill) under the MIT License; see `THIRD_PARTY_NOTICES.md`.
 
 ## More
 
