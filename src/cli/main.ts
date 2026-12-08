@@ -10,7 +10,7 @@ const USAGE = `usage: design-studio <command> [options]
   brief new <slug> | brief resume <slug|@legacy>
       Select a design brief and print its directory and DSH preview URL.
 
-  canvas [--dir .design] [--port 4870] [--open]
+  canvas [--dir .design] [--port 4870] [--open] [--session-project DIR]
       Serve the proposal canvas for a design directory.
 
   channel

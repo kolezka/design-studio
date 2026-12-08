@@ -19,8 +19,9 @@ export class ChannelLink {
     root: string,
     private readonly onMessage: (message: ChatMessage) => void,
     private readonly registry?: string,
+    sessionProject?: string,
   ) {
-    this.projectDir = projectDirOf(root);
+    this.projectDir = sessionProject ?? projectDirOf(root);
     this.connect();
   }
 

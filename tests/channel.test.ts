@@ -163,12 +163,30 @@ test("a canvas started with --no-channel, as DSH does, never relays a Claude Cod
   }
 }, 20_000);
 
+test("a separate drafts directory can be paired with an explicit session project", async () => {
+  const root = join(scratch, "design-worktree", ".design");
+  mkdirSync(join(root, "drafts"), { recursive: true });
+  const { startCanvasServer } = await import("../src/server/canvas-server");
+  for (const [sessionProject, expected] of [[undefined, null], [project, "channel"]] as const) {
+    const chatKey = "k".repeat(48);
+    const server = startCanvasServer({ root, registry, port: 0, chatKey, sessionProject });
+    try {
+      const state = await (await fetch(`http://127.0.0.1:${server.port}/api/chat`, { headers: { "x-design-studio-token": chatKey } })).json();
+      expect(state.transport).toBe(expected);
+    } finally {
+      server.stop(true);
+    }
+  }
+});
+
 test("without the key from the printed address, a local caller can load the canvas but not talk to the session", async () => {
   // The page itself is public on loopback; any local process, another user's included, can fetch it.
   const page = await (await fetch(base)).text();
   expect(JSON.parse(/const initial = (\{.*\});/.exec(page)![1]!).promptToken).toBe("");
   expect(await (await fetch(`${base}api/chat`)).json()).toEqual({ transport: null, messages: [] });
-  expect((await post({ id: "message-0003", text: "x", context: { target: "home", draft: "hero", version: 1 } }, { "x-design-studio-token": "" })).status).toBe(403);
+  const rejected = await post({ id: "message-0003", text: "x", context: { target: "home", draft: "hero", version: 1 } }, { "x-design-studio-token": "" });
+  expect(rejected.status).toBe(403);
+  expect((await rejected.json()).error).toContain("full canvas URL");
 
   // Chat events reach only a keyed stream.
   const read = async (path: string) => {
