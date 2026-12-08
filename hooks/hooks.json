@@ -1,0 +1,14 @@
+{
+  "description": "Shows on the design canvas which draft versions the agent is writing.",
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Write|Edit|MultiEdit", "hooks": [{ "type": "command", "command": "bun \"${CLAUDE_PLUGIN_ROOT}/bin/design-studio\" activity", "timeout": 5 }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "Write|Edit|MultiEdit", "hooks": [{ "type": "command", "command": "bun \"${CLAUDE_PLUGIN_ROOT}/bin/design-studio\" activity", "timeout": 5 }] }
+    ],
+    "PostToolUseFailure": [
+      { "matcher": "Write|Edit|MultiEdit", "hooks": [{ "type": "command", "command": "bun \"${CLAUDE_PLUGIN_ROOT}/bin/design-studio\" activity", "timeout": 5 }] }
+    ]
+  }
+}

@@ -20,14 +20,23 @@ The canvas is a proposal graph. Each draft is a card with a live preview, its st
 
 - Drag the background to pan, zoom with the controls at the bottom, and use Fit canvas to see everything.
 - Each card has a version picker.
-- Light and dark themes and desktop, tablet and phone sizes are switched at the top.
-- Draft changes refresh the previews without reloading the page.
+- Light and dark themes and desktop, tablet and phone sizes are switched at the top. The switch happens in place: previews restyle and resize without reloading, and pan and zoom stay where they were.
+- While Claude writes a draft, you watch it happen. A new version appears at once as a placeholder card, in its place in the graph, and turns into its preview when the file is written. A version being edited gets a pulsing outline. A rewritten preview swaps in only once it has rendered, so there is no blank flash.
 
-To prepare a change request, open Full preview and click an element. Selection starts on; choose Interact with preview to use the draft's own controls instead. You can also right-click an element, or use Select element on a card. In selection mode, arrow keys move through the page and Enter or Space selects. Copy the request into the chat: the canvas does not send anything to an agent.
+## Talking to the session from the canvas
+
+Right-click an element in a preview, or use Select element on a card and click one. A chat dock opens at the bottom with the draft and the element attached. Type what you want and press Enter (Shift+Enter adds a line). The message goes straight into the running session; you do not reload anything or switch windows. Drag a box to attach several elements. In Full preview, selection starts on; choose Interact with preview to use the draft's own controls. In selection mode, arrow keys move through the page and Enter or Space selects.
+
+How the message reaches the session:
+
+- **DeepSeek Harness:** it steers the session's agent directly, and the answer appears in the DSH chat.
+- **Claude Code:** through a [channel](https://code.claude.com/docs/en/channels), a research preview. Start Claude Code with `claude --dangerously-load-development-channels plugin:design-studio@design-studio-local`. It needs a claude.ai login or a Console API key, and Team and Enterprise organizations must enable channels. Claude acknowledges each message in the dock and replies there when done.
+
+Without a reachable session the dock says so, and Copy as text instead gives you the request to paste into the chat by hand.
 
 Selection is best effort. It may not work with nested frames or strict content policies.
 
-The canvas is read only and listens on `127.0.0.1` only. Draft previews run in a sandbox, but it is not a full network isolation boundary, so only open drafts you trust.
+The canvas listens on `127.0.0.1` only and never writes to `.design/`. The address it prints ends in `?key=...`: only a page opened with that key can send prompts or see the chat, because any local process can load the canvas itself. A prompt must also come from the same origin as a JSON body. Behind DSH the key is not used; the DSH login and an origin check guard the chat instead. Draft previews run in a sandbox, but it is not a full network isolation boundary, so only open drafts you trust.
 
 ## What ends up in your project
 
@@ -39,6 +48,7 @@ The canvas is read only and listens on `127.0.0.1` only. Draft previews run in a
     meta.json            direction, status, parent, style, what it proposes
     v1.html, v2.html     every version kept
   shots/                 renders and contact sheets
+  .live/                 what Claude is writing right now; ignored by git, safe to delete
 ```
 
 The full format is in [the draft contract](../skills/design-studio/references/draft-contract.md).
@@ -70,7 +80,9 @@ Headless Chrome cannot lay out narrower than 500 px, so phone widths are rendere
 ## Limits
 
 - Rendering needs Chrome or a Chromium browser, and network access for Tailwind.
-- There are no comments on the canvas and no multi-user editing. Feedback goes into the chat.
+- There are no comments on the canvas and no multi-user editing.
+- With several Claude Code sessions in one project, canvas messages go to the most recently started one.
+- The theme switch restyles a draft by toggling its `dark` class, as the draft contract prescribes. A draft that reads `?theme=` some other way needs Full preview reopened to pick up a new theme.
 
 ## Update or remove
 

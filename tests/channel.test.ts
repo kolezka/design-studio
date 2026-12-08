@@ -1,0 +1,198 @@
+// The Claude Code channel end to end: a real `design-studio channel` process speaking MCP
+// on stdio, and a real canvas server that finds it through the registry.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const CLI = join(import.meta.dir, "..", "bin", "design-studio");
+const scratch = mkdtempSync(join(tmpdir(), "design-studio-channel-"));
+const project = join(scratch, "project");
+const registry = join(scratch, "channels");
+const env = { ...process.env, DESIGN_STUDIO_CHANNELS_DIR: registry, CLAUDE_PROJECT_DIR: project };
+
+let channel: ReturnType<typeof Bun.spawn<"pipe", "pipe", "pipe">>;
+let canvas: ReturnType<typeof Bun.spawn>;
+let base = "";
+let token = "";
+const lines: unknown[] = [];
+let nextId = 1;
+
+function send(message: object) {
+  channel.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  channel.stdin.flush();
+}
+
+async function waitFor<T>(find: () => T | undefined, what: string): Promise<T> {
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    const found = find();
+    if (found !== undefined) return found;
+    await Bun.sleep(25);
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
+async function call(method: string, params: object = {}) {
+  const id = nextId++;
+  send({ id, method, params });
+  return waitFor(() => lines.find((line) => (line as { id?: number }).id === id) as { result?: Record<string, unknown>; error?: unknown } | undefined, method);
+}
+
+function post(body: unknown, headers: Record<string, string> = {}) {
+  return fetch(`${base}api/prompt`, {
+    method: "POST",
+    headers: { origin: base.slice(0, -1), "content-type": "application/json", "x-design-studio-token": token, ...headers },
+    body: JSON.stringify(body),
+  });
+}
+
+beforeAll(async () => {
+  mkdirSync(join(project, ".design", "drafts", "home", "hero"), { recursive: true });
+  writeFileSync(join(project, ".design", "drafts", "home", "hero", "v1.html"), "<h1>Hero</h1>");
+
+  channel = Bun.spawn(["bun", CLI, "channel"], { cwd: project, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  void (async () => {
+    let buffered = "";
+    for await (const chunk of channel.stdout) {
+      buffered += new TextDecoder().decode(chunk);
+      let newline = buffered.indexOf("\n");
+      while (newline !== -1) {
+        lines.push(JSON.parse(buffered.slice(0, newline)));
+        buffered = buffered.slice(newline + 1);
+        newline = buffered.indexOf("\n");
+      }
+    }
+  })();
+
+  canvas = Bun.spawn(["bun", CLI, "canvas", "--port", "0"], { cwd: project, env, stdout: "pipe", stderr: "pipe" });
+  const reader = canvas.stdout.getReader();
+  let output = "";
+  while (!/http:\/\/127\.0\.0\.1:\d+\/\?key=[0-9a-f]+/.test(output)) {
+    const { value, done } = await reader.read();
+    if (done) throw new Error("canvas exited");
+    output += new TextDecoder().decode(value);
+  }
+  const address = /http:\/\/127\.0\.0\.1:\d+\/\?key=[0-9a-f]+/.exec(output)![0];
+  base = address.slice(0, address.indexOf("?"));
+  const page = await (await fetch(address)).text();
+  token = JSON.parse(/const initial = (\{.*\});/.exec(page)![1]!).promptToken;
+});
+
+afterAll(async () => {
+  channel.stdin.end();
+  canvas.kill();
+  await Promise.all([channel.exited, canvas.exited]);
+  rmSync(scratch, { recursive: true, force: true });
+});
+
+test("the channel declares itself and stays on a handshake Claude Code delivers channel messages on", async () => {
+  const { result } = await call("initialize", { protocolVersion: "2026-07-28", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+  expect(result?.protocolVersion).toBe("2025-06-18");
+  expect(result?.capabilities).toEqual({ experimental: { "claude/channel": {} }, tools: {} });
+  expect(String(result?.instructions)).toContain("canvas_reply");
+  send({ method: "notifications/initialized" });
+  const tools = await call("tools/list");
+  expect((tools.result?.tools as { name: string }[]).map((tool) => tool.name)).toEqual(["canvas_reply"]);
+});
+
+test("a prompt from the canvas page reaches the session as a channel event", async () => {
+  // The canvas looks for the channel every few seconds; wait until it reports one.
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline && (await (await fetch(`${base}api/chat`, { headers: { "x-design-studio-token": token } })).json()).transport !== "channel") await Bun.sleep(100);
+  expect((await (await fetch(`${base}api/chat`, { headers: { "x-design-studio-token": token } })).json()).transport).toBe("channel");
+
+  const response = await post({ id: "message-0001", text: "Please update design draft home/hero (v1).\nRequested change: bigger heading", context: { target: "home", draft: "hero", version: 1 } });
+  expect(await response.json()).toEqual({ ok: true, transport: "channel" });
+  const event = await waitFor(() => lines.find((line) => (line as { method?: string }).method === "notifications/claude/channel") as { params: { content: string; meta: Record<string, string> } } | undefined, "channel event");
+  expect(event.params.content).toContain("Requested change: bigger heading");
+  expect(event.params.meta).toEqual({ target: "home", draft: "hero", version: "1", message_id: "message-0001" });
+});
+
+test("the agent's reply reaches the canvas chat, tied to the message it answers", async () => {
+  const reply = await call("tools/call", { name: "canvas_reply", arguments: { text: "Making the heading bigger in v2.", message_id: "message-0001" } });
+  expect(reply.result?.isError).toBeUndefined();
+  const deadline = Date.now() + 5000;
+  const chat = () => fetch(`${base}api/chat`, { headers: { "x-design-studio-token": token } });
+  let state = await (await chat()).json();
+  while (Date.now() < deadline && state.messages.length < 2) {
+    await Bun.sleep(100);
+    state = await (await chat()).json();
+  }
+  expect(state.messages.map((m: { from: string }) => m.from)).toEqual(["user", "agent"]);
+  expect(state.messages[1]).toMatchObject({ from: "agent", text: "Making the heading bigger in v2.", replyTo: "message-0001" });
+});
+
+test("prompts without the page's origin, token or JSON body are refused before reaching the session", async () => {
+  const before = lines.length;
+  const prompt = { id: "message-0002", text: "injected", context: { target: "home", draft: "hero", version: 1 } };
+  expect((await post(prompt, { origin: "http://evil.example" })).status).toBe(403);
+  expect((await post(prompt, { "x-design-studio-token": "wrong" })).status).toBe(403);
+  expect((await post(prompt, { "content-type": "text/plain" })).status).toBe(415);
+  expect((await fetch(`${base}api/prompt`)).status).toBe(405);
+  expect((await post({ ...prompt, text: "" })).status).toBe(400);
+  await Bun.sleep(200);
+  expect(lines.slice(before).filter((line) => (line as { method?: string }).method === "notifications/claude/channel")).toEqual([]);
+});
+
+test("a canvas started with --no-channel, as DSH does, never relays a Claude Code session in the same project", async () => {
+  const other = Bun.spawn(["bun", CLI, "canvas", "--port", "0", "--no-channel"], { cwd: project, env, stdout: "pipe", stderr: "pipe" });
+  try {
+    const reader = other.stdout.getReader();
+    let output = "";
+    while (!/http:\/\/127\.0\.0\.1:\d+\/\S*/.test(output)) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error("canvas exited");
+      output += new TextDecoder().decode(value);
+    }
+    expect(/http:\/\/127\.0\.0\.1:\d+\/\S*/.exec(output)![0]).not.toContain("key=");
+  } finally {
+    other.kill();
+    await other.exited;
+  }
+  // Even with the key, the server does not look for the channel registered above, which is live.
+  const { startCanvasServer } = await import("../src/server/canvas-server");
+  const chatKey = "k".repeat(48);
+  const server = startCanvasServer({ root: join(project, ".design"), port: 0, registry, chatKey, channel: false });
+  try {
+    await Bun.sleep(300);
+    const state = await (await fetch(`http://127.0.0.1:${server.port}/api/chat`, { headers: { "x-design-studio-token": chatKey } })).json();
+    expect(state).toEqual({ transport: null, messages: [] });
+  } finally {
+    server.stop(true);
+  }
+}, 20_000);
+
+test("without the key from the printed address, a local caller can load the canvas but not talk to the session", async () => {
+  // The page itself is public on loopback; any local process, another user's included, can fetch it.
+  const page = await (await fetch(base)).text();
+  expect(JSON.parse(/const initial = (\{.*\});/.exec(page)![1]!).promptToken).toBe("");
+  expect(await (await fetch(`${base}api/chat`)).json()).toEqual({ transport: null, messages: [] });
+  expect((await post({ id: "message-0003", text: "x", context: { target: "home", draft: "hero", version: 1 } }, { "x-design-studio-token": "" })).status).toBe(403);
+
+  // Chat events reach only a keyed stream.
+  const read = async (path: string) => {
+    const abort = new AbortController();
+    const response = await fetch(`${base}${path}`, { signal: abort.signal });
+    const reader = response.body!.getReader();
+    let text = "";
+    const until = Date.now() + 1500;
+    void (async () => {
+      while (Date.now() < until) {
+        const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true }));
+        if (done) break;
+        text += new TextDecoder().decode(value);
+      }
+    })();
+    return { text: () => text, stop: () => abort.abort() };
+  };
+  const anonymous = await read("events");
+  const keyed = await read(`events?key=${token}`);
+  await Bun.sleep(200);
+  await call("tools/call", { name: "canvas_reply", arguments: { text: "only for the keyed page" } });
+  await Bun.sleep(600);
+  expect(keyed.text()).toContain("only for the keyed page");
+  expect(anonymous.text()).not.toContain("only for the keyed page");
+  anonymous.stop();
+  keyed.stop();
+});

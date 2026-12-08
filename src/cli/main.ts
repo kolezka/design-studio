@@ -4,11 +4,17 @@ import { EXIT, CliError } from "./exit";
 
 const USAGE = `usage: design-studio <command> [options]
 
+  activity
+      Tool hook: reads Claude Code hook JSON on stdin and marks draft versions being written.
+
   brief new <slug> | brief resume <slug|@legacy>
       Select a design brief and print its directory and DSH preview URL.
 
   canvas [--dir .design] [--port 4870] [--open]
       Serve the proposal canvas for a design directory.
+
+  channel
+      MCP channel server that carries canvas chat messages into this Claude Code session.
 
   shot <draft.html> [--out file.png] [--width 1440] [--height 900] [--theme light|dark]
       Screenshot one draft.
@@ -19,6 +25,8 @@ const USAGE = `usage: design-studio <command> [options]
 type Command = (args: string[]) => Promise<void> | void;
 
 const COMMANDS: Record<string, () => Promise<Command>> = {
+  activity: async () => (await import("./activity")).runActivity,
+  channel: async () => (await import("./channel")).runChannel,
   brief: async () => (await import("./brief")).runBrief,
   canvas: async () => (await import("./canvas")).runCanvas,
   shot: async () => (await import("./shot")).runShot,

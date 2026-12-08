@@ -15,8 +15,7 @@ export class FullPreview {
   private shownKey: string | null = null;
 
   constructor(size: { width: number; height: number }, handlers: FullPreviewHandlers) {
-    this.frame.style.width = `${size.width}px`;
-    this.frame.style.height = `${size.height}px`;
+    this.setSize(size);
     onClick("dialogSelect", handlers.onToggleSelecting);
     onClick("dialogClose", () => this.close());
     this.dialog.addEventListener("close", () => {
@@ -26,6 +25,12 @@ export class FullPreview {
       this.shownKey = null;
       this.frame.src = "about:blank";
     });
+  }
+
+  /** The draft reflows at the new size; it is not loaded again. */
+  setSize(size: { width: number; height: number }): void {
+    this.frame.style.width = `${size.width}px`;
+    this.frame.style.height = `${size.height}px`;
   }
 
   get isOpen(): boolean {

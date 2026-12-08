@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -11,8 +12,11 @@ export function runCanvas(args: string[]): void {
   const draftsDir = join(root, "drafts");
   if (!existsSync(draftsDir)) throw new CliError(`No drafts found: ${draftsDir} does not exist.`);
 
-  const server = startCanvasServer({ root, port: wholeNumber("port", values.port, 0) });
-  const address = `http://127.0.0.1:${server.port}/`;
+  // The key is the only thing that lets a page talk to the session, so it never leaves this
+  // process except in the address printed for the user. Any local process can load the page.
+  const chatKey = randomBytes(24).toString("hex");
+  const server = startCanvasServer({ root, port: wholeNumber("port", values.port, 0), chatKey, channel: values.channel });
+  const address = `http://127.0.0.1:${server.port}/${values.channel ? `?key=${chatKey}` : ""}`;
   console.log(`Design canvas on ${address} (${root}). Stop it with: kill ${process.pid}`);
   if (values.open) openInBrowser(address);
 }
@@ -25,10 +29,13 @@ function parseOptions(args: string[]) {
         dir: { type: "string", default: ".design" },
         port: { type: "string", default: "4870" },
         open: { type: "boolean", default: false },
+        // DSH carries prompts itself and must not pick up a Claude Code session's channel.
+        channel: { type: "boolean", default: true },
       },
+      allowNegative: true,
     });
   } catch (error) {
-    throw new CliError(`${(error as Error).message}\nusage: design-studio canvas [--dir .design] [--port 4870] [--open]`);
+    throw new CliError(`${(error as Error).message}\nusage: design-studio canvas [--dir .design] [--port 4870] [--open] [--no-channel]`);
   }
 }
 
