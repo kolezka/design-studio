@@ -7,6 +7,8 @@ export const MESSAGE = {
   selectMode: "design-studio:select",
   /** Canvas to draft: select whatever is at this point of the draft. */
   selectAt: "design-studio:select-at",
+  /** Canvas to draft: switch between the light and dark theme without reloading. */
+  theme: "design-studio:theme",
   /** Draft to canvas: the bridge is listening. */
   ready: "design-studio:ready",
   /** Draft to canvas: the user picked one or more elements. */
@@ -30,6 +32,11 @@ export interface SelectAtMessage {
   type: typeof MESSAGE.selectAt;
   x: number;
   y: number;
+}
+
+export interface ThemeMessage {
+  type: typeof MESSAGE.theme;
+  theme: "light" | "dark";
 }
 
 export interface ReadyMessage {

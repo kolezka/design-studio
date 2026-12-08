@@ -25,6 +25,8 @@ In the DSH web app the adapter adds a **Design Studio** tab to the right sidebar
 
 You do not start the canvas yourself for this tab. The adapter runs `design-studio canvas` for the session when the tab asks for it, and stops it five minutes after the last tab closes. It needs `bun` on the `PATH` of the DSH host process.
 
+The tab's address no longer carries the theme (`?theme=auto`), so a colour scheme change restyles the canvas in place instead of reloading the tab. A message sent from the canvas chat dock steers the session's root agent through `agent.steer`, which wakes it when idle; the answer shows in the DSH chat. The adapter accepts it only as a same-origin JSON `POST` behind the DSH login.
+
 The canvas still listens on `127.0.0.1` only. DSH forwards `/design-studio/<session id>/` to it, behind the same login as the rest of the app, so the tab also works when you use DSH from another machine. Drafts keep their script sandbox on that path.
 
 ## Changing the adapter

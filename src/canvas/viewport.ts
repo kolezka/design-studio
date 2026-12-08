@@ -13,11 +13,22 @@ const LINE_HEIGHT = 16;
 const INSET = { left: 30, top: 65 };
 /** Space the fitted graph leaves free: the insets on both sides, plus the controls. */
 const FIT_MARGIN = { horizontal: 60, vertical: 100 };
+const GLIDE_MS = 450;
+
+/** How far to move so the span [start, end] fits in [0, size] with an inset, preferring its start. */
+function clampShift(start: number, end: number, size: number, inset: number): number {
+  if (start < inset || end - start > size - 2 * inset) return inset - start;
+  if (end > size - inset) return size - inset - end;
+  return 0;
+}
 
 export class Viewport {
   private panX = 50;
   private panY = 75;
   private zoom = 1;
+  private dragging = false;
+  /** Bumped by every pan or zoom, so a glide in progress knows it was overtaken. */
+  private motion = 0;
   private readonly canvas = byId("canvas");
   private readonly world = byId("world");
   private readonly scaleLabel = byId("scale");
@@ -36,9 +47,44 @@ export class Viewport {
 
   /** Moves a point of the graph to the top left of the canvas, keeping the zoom. */
   bringIntoView(point: { x: number; y: number }): void {
+    this.motion++;
     this.panX = INSET.left - point.x * this.zoom;
     this.panY = INSET.top - point.y * this.zoom;
     this.apply();
+  }
+
+  /**
+   * Glides the view until `box` is on screen, keeping the zoom. Does nothing when it is
+   * already visible or while the user drags; any pan or zoom by the user stops the glide.
+   */
+  reveal(box: Box): void {
+    if (this.dragging) return;
+    const glideId = ++this.motion;
+    const left = this.panX + box.x * this.zoom;
+    const top = this.panY + box.y * this.zoom;
+    const right = left + box.width * this.zoom;
+    const bottom = top + box.height * this.zoom;
+    const { clientWidth: width, clientHeight: height } = this.canvas;
+    if (left >= 0 && top >= 0 && right <= width && bottom <= height) return;
+    const targetX = this.panX + clampShift(left, right, width, INSET.left);
+    const targetY = this.panY + clampShift(top, bottom, height, INSET.top);
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      this.panX = targetX;
+      this.panY = targetY;
+      this.apply();
+      return;
+    }
+    const start = { x: this.panX, y: this.panY, at: performance.now() };
+    const glide = (now: number) => {
+      if (glideId !== this.motion) return;
+      const t = Math.min(1, (now - start.at) / GLIDE_MS);
+      const eased = 1 - (1 - t) ** 3;
+      this.panX = start.x + (targetX - start.x) * eased;
+      this.panY = start.y + (targetY - start.y) * eased;
+      this.apply();
+      if (t < 1) requestAnimationFrame(glide);
+    };
+    requestAnimationFrame(glide);
   }
 
   /** Shows all of `bounds`, never enlarged beyond its real size. */
@@ -50,12 +96,14 @@ export class Viewport {
   }
 
   private panBy(x: number, y: number): void {
+    this.motion++;
     this.panX += x;
     this.panY += y;
     this.apply();
   }
 
   private zoomTo(zoom: number): void {
+    this.motion++;
     this.zoom = zoom;
     this.apply();
   }
@@ -97,6 +145,8 @@ export class Viewport {
     canvas.addEventListener("pointerdown", (event) => {
       if (!event.target || !background.has(event.target)) return;
       drag = { startX: event.clientX, startY: event.clientY, panX: this.panX, panY: this.panY };
+      this.dragging = true;
+      this.motion++;
       canvas.setPointerCapture(event.pointerId);
     });
     canvas.addEventListener("pointermove", (event) => {
@@ -107,6 +157,7 @@ export class Viewport {
     });
     const stop = () => {
       drag = null;
+      this.dragging = false;
     };
     canvas.addEventListener("pointerup", stop);
     canvas.addEventListener("pointercancel", stop);

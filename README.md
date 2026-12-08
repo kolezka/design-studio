@@ -45,7 +45,9 @@ It works for new screens too: "design an onboarding screen in the same style as 
 
 Each draft is a card with a live preview. Lines show which idea grew out of which, and each card keeps every version one click away.
 
-To ask for a change to one part of a draft, open Full preview and click that element. The canvas writes a request you can paste into the chat.
+Keep the canvas open while Claude works: new versions appear as they are being written, and the theme and size switch without reloading anything.
+
+To ask for a change to one part of a draft, right-click that element. A chat dock opens with the element attached, and your message goes straight into the session (in Claude Code this uses a [channel](docs/guide.md#talking-to-the-session-from-the-canvas)). Without one, the dock gives you the request to paste into the chat.
 
 For a quick overview, Claude can also lay all drafts out on one image:
 

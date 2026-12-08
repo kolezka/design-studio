@@ -70,8 +70,10 @@ function reportBox(elements: Element[]): void {
 
 window.addEventListener("message", (event) => {
   if (event.source !== window.parent || !isRecord(event.data)) return;
-  const { type, enabled, x, y } = event.data;
-  if (type === MESSAGE.selectMode && typeof enabled === "boolean") {
+  const { type, enabled, x, y, theme } = event.data;
+  if (type === MESSAGE.theme && (theme === "light" || theme === "dark")) {
+    applyTheme(theme);
+  } else if (type === MESSAGE.selectMode && typeof enabled === "boolean") {
     selecting = enabled;
     if (!selecting) highlighter.clear();
   } else if (type === MESSAGE.selectAt && selecting && typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y)) {
@@ -83,6 +85,14 @@ window.addEventListener("message", (event) => {
     }
   }
 });
+
+/**
+ * The draft contract themes a draft with a `dark` class on the root element, set from
+ * `?theme=`. Toggling that class restyles the page in place, without a reload.
+ */
+function applyTheme(theme: "light" | "dark"): void {
+  document.documentElement.classList.toggle("dark", theme === "dark");
+}
 
 // Ready means parsed and painted, not loaded: slow images or fonts must not leave
 // the draft clickable while the canvas believes selection is on.

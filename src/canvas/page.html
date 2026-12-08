@@ -66,33 +66,37 @@
             hidden
             aria-labelledby="inspectorTitle"
           >
-            <button
-              class="close"
-              id="closeInspector"
-              aria-label="Close request editor"
-            >
-              ×
-            </button>
-            <div class="eyebrow">Contextual request</div>
-            <h2 id="inspectorTitle">Describe a change</h2>
-            <p class="muted">
-              Click or right-click an element in the preview, or drag a box
-              around several, then copy your
-              request into the existing chat. Use Interact with preview to use
-              its controls. Nested frames and closed shadow roots cannot be
-              inspected. Nothing is created or saved here.
-            </p>
-            <div class="selection" id="selection">
-              No element selected yet.
-            </div><label for="description"
-            >What would you change?</label><textarea
-              id="description"
-              maxlength="4000"
-              placeholder="Describe the change you want"
-            ></textarea><label for="request">Request to copy</label><textarea
-              id="request"
-              readonly
-            ></textarea><button id="copy">Copy request</button>
+            <div class="chat-head">
+              <h2 id="inspectorTitle">Ask the agent</h2>
+              <span class="chat-status" id="chatStatus"></span>
+              <button
+                class="close"
+                id="closeInspector"
+                aria-label="Close chat"
+              >
+                ×
+              </button>
+            </div>
+            <ol class="chat-log" id="chatLog" aria-live="polite" hidden></ol>
+            <div class="chat-context" title="Click or right-click an element in the preview, drag a box around several, or use the arrow keys. Nested frames and closed shadow roots cannot be inspected.">
+              <span class="chat-chip" id="chatDraft" hidden></span>
+              <span class="selection" id="selection">No element selected yet.</span>
+            </div>
+            <div class="chat-compose">
+              <label for="description" class="visually-hidden">What would you change?</label><textarea
+                id="description"
+                rows="1"
+                maxlength="4000"
+                placeholder="What would you change? Enter sends, Shift+Enter adds a line"
+              ></textarea><button id="send" class="primary">Send</button>
+            </div>
+            <details class="chat-copy" id="copyBox">
+              <summary>Copy as text instead</summary>
+              <label for="request" class="visually-hidden">Request to copy</label><textarea
+                id="request"
+                readonly
+              ></textarea><button id="copy">Copy request</button>
+            </details>
           </aside>
         </section>
       </main>

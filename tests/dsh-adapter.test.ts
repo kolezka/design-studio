@@ -11,7 +11,7 @@ test("the standalone DSH adapter resolves the published runtime and registers th
   const fixture = mkdtempSync(join(realpathSync(tmpdir()), "design-studio-dsh-"));
   try {
     cpSync(join(root, "dsh"), join(fixture, "dsh"), { recursive: true, filter: (path) => !path.includes("node_modules") });
-    for (const folder of ["skills", "bin", "src"]) cpSync(join(root, folder), join(fixture, folder), { recursive: true });
+    for (const folder of ["skills", "bin", "src", "hooks"]) cpSync(join(root, folder), join(fixture, folder), { recursive: true });
     cpSync(join(root, ".claude-plugin"), join(fixture, ".claude-plugin"), { recursive: true });
     const dsh = join(fixture, "dsh");
     const pkg = JSON.parse(readFileSync(join(dsh, "package.json"), "utf8"));
@@ -68,7 +68,8 @@ test("the standalone DSH adapter resolves the published runtime and registers th
     expect(output.warnings).toEqual([]);
     expect(output.commands).toEqual([]);
     expect(output.sections).toEqual([]);
-    expect(output.events).toEqual([]);
+    // The canvas tracks root agents to steer them; the activity hooks map onto DSH tool events.
+    expect(output.events).toEqual(["agent/created", "agent/disposed", "tools/pre-execute", "tools/post-execute", "agent/disposed"]);
     renameSync(join(dsh, "node_modules", "claude-plugin-dsh"), join(dsh, "node_modules", "runtime-disabled"));
     const missing = run();
     expect(missing.status).toBe(2);

@@ -79,7 +79,7 @@ describe("the canvas page", () => {
 
   test("carries the bootstrap data and leaves no placeholder behind", () => {
     const html = page({ targets: [{ target: "home", drafts: [] }] });
-    expect(bootstrap(html)).toEqual({ projectName: "Shop", root: "/work/shop/.design", theme: "light", width: 1440, height: 900, targets: [{ target: "home", drafts: [] }] });
+    expect(bootstrap(html)).toEqual({ projectName: "Shop", root: "/work/shop/.design", theme: "light", followSystem: false, width: 1440, height: 900, targets: [{ target: "home", drafts: [] }], promptToken: "" });
     for (const placeholder of ["CANVAS_PAYLOAD", "CANVAS_SCRIPT", "CANVAS_STYLES"]) expect(html).not.toContain(placeholder);
   });
 

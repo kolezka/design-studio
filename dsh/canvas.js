@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, watchFile, unwatchFile } from 'node:fs'
 import { request } from 'node:http'
 import { join } from 'node:path'
@@ -12,12 +13,23 @@ const CANVAS_PAGE = /^\/(\?|$)/
 const DRAFT_SANDBOX = 'sandbox allow-scripts'
 const PASSED_HEADERS = ['content-type', 'cache-control', 'content-security-policy', 'x-content-type-options']
 const IDLE_MS = 5 * 60_000
+const MAX_PROMPT = 8000
+const MAX_BODY = 64 * 1024
+const DRAFT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/
 
 /**
  * Serves each session's design canvas under the DSH origin, behind the DSH login.
  * The canvas itself stays a loopback-only Bun process; this only forwards to it.
  */
 export function serveCanvas(ctx, pluginRoot) {
+  // The root agent of each session, so a prompt typed on its canvas can steer it.
+  const agents = new Map()
+  ctx.on?.('agent/created', ({ agent }) => {
+    if (agent?.session?.header?.origin !== 'subagent') agents.set(agent.session.header.id, agent)
+  })
+  ctx.on?.('agent/disposed', ({ agent }) => {
+    if (agents.get(agent?.session?.header?.id) === agent) agents.delete(agent.session.header.id)
+  })
   ctx.inject(SERVICES, (sub) => {
     sub.effect(() => {
       const canvases = new Canvases(join(pluginRoot, 'bin', 'design-studio'))
@@ -25,7 +37,7 @@ export function serveCanvas(ctx, pluginRoot) {
         kind: 'prefix',
         path: CANVAS_PREFIX,
         // A failure here must end this one response, not reach the host as an unhandled rejection.
-        handler: (req, res) => respond(sub, canvases, req, res).catch(() => (res.headersSent ? res.destroy() : end(res, 500))),
+        handler: (req, res) => respond(sub, canvases, agents, req, res).catch(() => (res.headersSent ? res.destroy() : end(res, 500))),
       })
       return () => {
         unregister()
@@ -35,16 +47,21 @@ export function serveCanvas(ctx, pluginRoot) {
   })
 }
 
-async function respond(ctx, canvases, req, res) {
+async function respond(ctx, canvases, agents, req, res) {
   const rejection = ctx.connection.requestRejection(req)
   if (rejection !== undefined) return end(res, rejection)
-  if (req.method !== 'GET' && req.method !== 'HEAD') return end(res, 405, 'method not allowed', { allow: 'GET, HEAD' })
 
   const url = new URL(String(req.url), 'http://localhost')
   const match = /^\/design-studio\/([^/]+)(\/.*)$/.exec(url.pathname)
+  if (match !== null && match[2] === '/api/prompt') return prompt(ctx, agents, sessionIdFrom(match[1]), req, res)
+  if (req.method !== 'GET' && req.method !== 'HEAD') return end(res, 405, 'method not allowed', { allow: 'GET, HEAD' })
   if (match === null) return end(res, 404, 'not found')
   const session = ctx.sessions.get(sessionIdFrom(match[1]))
   if (session === undefined) return end(res, 404, 'unknown session')
+  if (match[2] === '/api/chat') {
+    // DSH shows the agent's answers in its own chat, so the canvas only needs to know it can send.
+    return json(res, 200, { transport: agents.has(sessionIdFrom(match[1])) ? 'dsh' : null, messages: [] })
+  }
 
   const base = join(ctx.workingDirectory.get(session), '.design')
   const id = sessionIdFrom(match[1])
@@ -84,6 +101,67 @@ async function respond(ctx, canvases, req, res) {
     res.once('close', () => unwatchFile(selection, changed))
     changed()
   }
+}
+
+/**
+ * A prompt typed on the canvas: it steers the session's agent, waking it when idle.
+ * Only the canvas page on this origin may send one, as JSON, which a cross-site form cannot.
+ */
+async function prompt(ctx, agents, id, req, res) {
+  if (req.method !== 'POST') return end(res, 405, 'method not allowed', { allow: 'POST' })
+  if (req.headers.origin === undefined || req.headers.origin !== originOf(req)) return end(res, 403, 'forbidden origin')
+  if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return end(res, 415, 'expected JSON')
+  if (ctx.sessions.get(id) === undefined) return end(res, 404, 'unknown session')
+  const body = await readBody(req, MAX_BODY)
+  let value
+  try {
+    value = JSON.parse(body ?? '')
+  } catch {
+    return json(res, 400, { ok: false, error: 'Invalid prompt.' })
+  }
+  const text = readPromptText(value)
+  if (text === null) return json(res, 400, { ok: false, error: 'Invalid prompt.' })
+  const agent = agents.get(id)
+  if (agent === undefined) return json(res, 503, { ok: false, error: 'This session has no running agent.' })
+  agent.steer({ id: randomUUID(), role: 'user', content: [{ type: 'text', text: `Message from the design canvas:\n${text}` }], source: { kind: 'user' } })
+  return json(res, 200, { ok: true, transport: 'dsh' })
+}
+
+/** The same checks as `readPromptRequest` in src/shared/chat.ts, which this plain-JavaScript host cannot import. */
+function readPromptText(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+  if (typeof value.id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(value.id) || typeof value.text !== 'string') return null
+  const text = value.text.trim()
+  const context = value.context
+  if (!text || text.length > MAX_PROMPT || context === null || typeof context !== 'object') return null
+  if (!DRAFT_NAME.test(String(context.target)) || !DRAFT_NAME.test(String(context.draft)) || !Number.isSafeInteger(context.version) || context.version < 0) return null
+  return text
+}
+
+function originOf(req) {
+  const forwarded = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0].trim()
+  const protocol = forwarded || (req.socket?.encrypted ? 'https' : 'http')
+  return `${protocol}://${req.headers.host}`
+}
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    let body = ''
+    req.setEncoding('utf8')
+    req.on('data', (chunk) => {
+      body += chunk
+      if (body.length > limit) {
+        req.destroy()
+        resolve(null)
+      }
+    })
+    req.on('end', () => resolve(body))
+    req.on('error', reject)
+  })
+}
+
+function json(res, status, value) {
+  return end(res, status, JSON.stringify(value), { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
 }
 
 /** The session id from the address, or '' (no such session) when it is not valid percent-encoding. */
@@ -154,7 +232,7 @@ class Canvases {
   }
 
   #start(root) {
-    const child = spawn('bun', [this.#cli, 'canvas', '--dir', root, '--port', '0'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn('bun', [this.#cli, 'canvas', '--dir', root, '--port', '0', '--no-channel'], { stdio: ['ignore', 'pipe', 'pipe'] })
     const forget = () => {
       if (this.#running.get(root) === entry) this.#running.delete(root)
     }

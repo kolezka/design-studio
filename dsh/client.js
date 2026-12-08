@@ -13,9 +13,10 @@ window.__ModuleLoader__.load({
     const inject = ['slots', 'sidebarRightTabs']
 
     // No leading slash: the address follows the DSH page, also behind a path prefix.
+    // `theme=auto` keeps the address the same when the colour scheme changes, so the tab is
+    // not reloaded; the canvas follows the scheme itself, in place.
     function canvasAddress(sessionId) {
-      const theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-      return `design-studio/${encodeURIComponent(sessionId)}/?theme=${theme}`
+      return `design-studio/${encodeURIComponent(sessionId)}/?theme=auto`
     }
 
     function CanvasBody({ address }) {

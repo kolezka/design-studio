@@ -21,6 +21,8 @@ export interface CanvasPage {
   width: unknown;
   height: unknown;
   targets: TargetDrafts[];
+  /** Sent back with every prompt, so only this page can post one. Without it the page cannot send prompts. */
+  promptToken?: string;
 }
 
 /** The whole canvas as one HTML document: styles, script and data inline. */
@@ -29,9 +31,11 @@ export function renderCanvasPage(page: CanvasPage): string {
     projectName: page.projectName,
     root: page.root,
     theme: themeFrom(page.theme),
+    followSystem: page.theme === "auto",
     width: previewSize(page.width, DEFAULT_PREVIEW.width, PREVIEW_LIMITS.maximumWidth),
     height: previewSize(page.height, DEFAULT_PREVIEW.height, PREVIEW_LIMITS.maximumHeight),
     targets: page.targets,
+    promptToken: page.promptToken ?? "",
   };
   const parts: Record<string, string> = {
     "/* CANVAS_STYLES */": styles,

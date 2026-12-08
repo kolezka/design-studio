@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -16,6 +16,7 @@ const withoutDrafts = join(scratch, "without-drafts");
 const directories: Record<string, string> = { drafted: withDrafts, fresh: withDrafts, empty: withoutDrafts };
 
 let signedIn = true;
+const hostEvents: Record<string, (payload: unknown) => void> = {};
 let handler: Handler | undefined;
 let dispose: (() => void) | undefined;
 let host: Server;
@@ -38,6 +39,7 @@ beforeAll(async () => {
     connection: { requestRejection: () => (signedIn ? undefined : 401) },
     sessions: { get: (id: string) => (id in directories ? { id } : undefined) },
     workingDirectory: { get: (session: { id: string }) => directories[session.id] },
+    on: (event: string, listener: (payload: unknown) => void) => void (hostEvents[event] = listener),
     inject: (_services: string[], callback: (sub: unknown) => void) => callback(ctx),
     effect: (start: () => () => void) => (dispose = start()),
   };
@@ -115,3 +117,45 @@ test("a session with drafts gets its canvas, drafts and change feed through DSH"
   expect(events.headers.get("content-type")).toContain("text/event-stream");
   abort.abort();
 }, 30_000);
+
+describe("prompts from the canvas", () => {
+  const prompt = { id: "message-0001", text: "Please update design draft home/hero (v1).\nRequested change: bigger heading", context: { target: "home", draft: "hero", version: 1 } };
+  const post = (session: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(`${base}/design-studio/${session}/api/prompt`, { method: "POST", headers: { origin: base, "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+  test("steer the session's root agent, which wakes it when idle", async () => {
+    const steered: { content: { text: string }[]; source: { kind: string } }[] = [];
+    const agent = { session: { header: { id: "drafted" } }, steer: (message: (typeof steered)[number]) => steered.push(message) };
+    hostEvents["agent/created"]!({ agent });
+    // A subagent of the same session is never the one steered.
+    hostEvents["agent/created"]!({ agent: { session: { header: { id: "drafted", origin: "subagent" } }, steer: () => steered.push({ content: [{ text: "wrong agent" }], source: { kind: "user" } }) } });
+
+    expect(await (await fetch(`${base}/design-studio/drafted/api/chat`)).json()).toEqual({ transport: "dsh", messages: [] });
+    const response = await post("drafted", prompt);
+    expect(await response.json()).toEqual({ ok: true, transport: "dsh" });
+    expect(steered).toHaveLength(1);
+    expect(steered[0]!.source.kind).toBe("user");
+    expect(steered[0]!.content[0]!.text).toContain("Requested change: bigger heading");
+
+    hostEvents["agent/disposed"]!({ agent });
+    expect((await post("drafted", prompt)).status).toBe(503);
+    expect(await (await fetch(`${base}/design-studio/drafted/api/chat`)).json()).toEqual({ transport: null, messages: [] });
+  });
+
+  test("are refused from another origin, as a form post, signed out, or malformed", async () => {
+    const steered: unknown[] = [];
+    hostEvents["agent/created"]!({ agent: { session: { header: { id: "drafted" } }, steer: (message: unknown) => steered.push(message) } });
+    expect((await post("drafted", prompt, { origin: "https://evil.example" })).status).toBe(403);
+    expect((await post("drafted", prompt, { "content-type": "text/plain" })).status).toBe(415);
+    expect((await post("drafted", { ...prompt, context: { ...prompt.context, target: "../x" } })).status).toBe(400);
+    expect((await post("nobody", prompt)).status).toBe(404);
+    expect((await fetch(`${base}/design-studio/drafted/api/prompt`)).status).toBe(405);
+    signedIn = false;
+    try {
+      expect((await post("drafted", prompt)).status).toBe(401);
+    } finally {
+      signedIn = true;
+    }
+    expect(steered).toEqual([]);
+  });
+});

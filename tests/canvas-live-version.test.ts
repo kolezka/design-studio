@@ -76,6 +76,8 @@ test.skipIf(!browser || !chrome)("live version updates preserve the selected pre
   expect(await evalJs(snapshot)).toEqual(before);
   writeFileSync(selectedFile, "<!doctype html><h1>Updated preview element</h1>");
   await until(`document.querySelector('#dialogFrame').dataset.nonce !== ${JSON.stringify(before.nonce)}`);
+  // The card keeps showing the old document until the new one has painted, then swaps.
+  await until(`document.querySelector('article iframe').dataset.nonce !== ${JSON.stringify(before.cardNonce)}`);
   const after = await evalJs(snapshot);
   expect(after.open).toBe(true);
   expect(after.nonce).not.toBe(before.nonce);

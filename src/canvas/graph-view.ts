@@ -1,15 +1,15 @@
 // Draws the graph: one card per version, a header per variant and view, an edge per parent link.
-import { type Card, type CardActions, createCard, describeCard } from "./card";
+import { type Card, type CardActions, commitFrame, createCard, describeCard, type PreviewSize, showWork, sizeCard, stageFrame } from "./card";
 import { animate, byId, create } from "./dom";
 import type { VersionNode } from "./graph/types";
 import { type Box, type Edge, type GraphLayout, groupNodes, type Header, layoutGraph, type VariantGroup } from "./layout";
 
 export interface GraphViewOptions {
   /** Size the drafts are previewed at. */
-  preview: { width: number; height: number };
-  /** A frame for a version that has just appeared, already loading it. */
-  openPreview(node: VersionNode): HTMLIFrameElement;
-  actionsFor(key: string, frame: HTMLIFrameElement): CardActions;
+  preview: PreviewSize;
+  /** A frame for a version that has just appeared, already loading it unless the file is still being written. */
+  openPreview(node: VersionNode, pending: boolean): HTMLIFrameElement;
+  actionsFor(key: string): CardActions;
 }
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -28,8 +28,64 @@ export class GraphView {
   private groups: VariantGroup[] = [];
   private layout: GraphLayout = { cards: new Map(), headers: new Map(), edges: [] };
   private pendingLayout = 0;
+  /** Versions whose file is still being written, shown as placeholders. */
+  private pending: ReadonlySet<string> = NOTHING_NEW;
+  private writing: ReadonlySet<string> = NOTHING_NEW;
+  /** Frames loading a rewritten draft behind the one on show, by version key. */
+  private readonly staged = new Map<string, HTMLIFrameElement>();
 
   constructor(private readonly options: GraphViewOptions) {}
+
+  /** Resizes every preview in place. Cards change height, so the layout follows. */
+  setPreviewSize(size: PreviewSize): void {
+    this.options.preview = size;
+    for (const card of this.cards.values()) sizeCard(card, size);
+    this.arrange();
+  }
+
+  /** Marks the versions the agent is working on. Call before `show`, which uses `pending` for new cards. */
+  setWork(pending: ReadonlySet<string>, writing: ReadonlySet<string>): void {
+    this.pending = pending;
+    this.writing = writing;
+    for (const [key, card] of this.cards) showWork(card, { pending: pending.has(key), writing: writing.has(key) });
+  }
+
+  isPending(key: string): boolean {
+    return this.pending.has(key);
+  }
+
+  /** Every preview frame on the canvas, staged ones included. */
+  frames(): HTMLIFrameElement[] {
+    return [...[...this.cards.values()].map((card) => card.frame), ...this.staged.values()];
+  }
+
+  /** Starts loading a new frame behind the preview of `key`. */
+  stage(key: string, frame: HTMLIFrameElement): void {
+    const card = this.cards.get(key);
+    if (!card) return;
+    this.staged.get(key)?.remove();
+    this.staged.set(key, frame);
+    stageFrame(card, frame, this.options.preview);
+  }
+
+  /** The version a staged frame is loading for, if `frame` is one. */
+  stagedKeyOf(source: MessageEventSource): string | undefined {
+    for (const [key, frame] of this.staged) if (frame.contentWindow === source) return key;
+    return undefined;
+  }
+
+  stagedFrame(key: string): HTMLIFrameElement | undefined {
+    return this.staged.get(key);
+  }
+
+  /** Shows the staged frame of `key` in place of the current one and returns the frame it replaced. */
+  commit(key: string): { from: HTMLIFrameElement; to: HTMLIFrameElement } | undefined {
+    const card = this.cards.get(key);
+    const frame = this.staged.get(key);
+    if (!card || !frame) return undefined;
+    this.staged.delete(key);
+    return { from: commitFrame(card, frame), to: frame };
+  }
 
   /** Keys of the cards on screen, including ones the next `show` will remove. */
   keys(): string[] {
@@ -54,6 +110,7 @@ export class GraphView {
       this.cardResized.unobserve(card.element);
       card.element.remove();
       this.cards.delete(key);
+      this.staged.delete(key);
     }
     nodes.forEach((node, index) => {
       const card = this.cards.get(node.key) ?? this.addCard(node, addedNodes.has(node.key));
@@ -86,14 +143,19 @@ export class GraphView {
   }
 
   private addCard(node: VersionNode, fadeIn: boolean): Card {
-    const frame = this.options.openPreview(node);
-    const card = createCard(node.key, frame, this.options.preview, this.options.actionsFor(node.key, frame));
+    const pending = this.pending.has(node.key);
+    const frame = this.options.openPreview(node, pending);
+    const card = createCard(node.key, frame, this.options.preview, this.options.actionsFor(node.key));
+    showWork(card, { pending, writing: this.writing.has(node.key) });
     this.nodeLayer.append(card.element);
     this.cards.set(node.key, card);
     this.cardResized.observe(card.element);
     if (fadeIn) {
-      const frames = [{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "translateY(0)" }];
-      animate(card.element, frames, { duration: 350, easing: "ease-out" });
+      const frames = [
+        { opacity: 0, transform: "translateY(16px) scale(0.97)" },
+        { opacity: 1, transform: "translateY(0) scale(1)" },
+      ];
+      animate(card.element, frames, { duration: 420, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
     }
     return card;
   }
