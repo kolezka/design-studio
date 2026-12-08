@@ -29,14 +29,16 @@ export interface CanvasServerOptions {
   chatKey?: string;
   /** False to never look for a Claude Code channel, as behind DSH. */
   channel?: boolean;
+  /** Explicit session project when drafts are stored in another worktree. */
+  sessionProject?: string | undefined;
 }
 
-export function startCanvasServer({ root, port, registry, chatKey = randomBytes(24).toString("hex"), channel: useChannel = true }: CanvasServerOptions): Bun.Server<undefined> {
+export function startCanvasServer({ root, port, registry, chatKey = randomBytes(24).toString("hex"), channel: useChannel = true, sessionProject }: CanvasServerOptions): Bun.Server<undefined> {
   const draftsDir = join(root, "drafts");
   const changes = new ChangeFeed(root);
   const projectName = projectNameOf(root);
   const listDrafts = () => inReviewOrder(scanDrafts(draftsDir));
-  const channel = useChannel ? new ChannelLink(root, (message) => changes.broadcastChat(message), registry) : null;
+  const channel = useChannel ? new ChannelLink(root, (message) => changes.broadcastChat(message), registry, sessionProject) : null;
   const hasKey = (value: string | null) => value !== null && value.length === chatKey.length && timingSafeEqual(Buffer.from(value), Buffer.from(chatKey));
 
   const respond = async (request: Request): Promise<Response> => {
@@ -69,7 +71,7 @@ export function startCanvasServer({ root, port, registry, chatKey = randomBytes(
       // Same origin and a JSON body stop other web pages; the key stops other local processes.
       if (request.headers.get("origin") !== `http://${host}`) return new Response("forbidden origin", { status: 403 });
       if (!request.headers.get("content-type")?.startsWith("application/json")) return new Response("expected JSON", { status: 415 });
-      if (!hasKey(request.headers.get("x-design-studio-token"))) return new Response("forbidden", { status: 403 });
+      if (!hasKey(request.headers.get("x-design-studio-token"))) return Response.json({ ok: false, error: "Open the full canvas URL printed at startup, including its current ?key= parameter, to send messages." }, { status: 403 });
       if (!channel) return Response.json({ ok: false, error: "This canvas does not talk to a Claude Code session." }, { status: 503 });
       const prompt = readPromptRequest(await request.json().catch(() => null));
       if (!prompt) return Response.json({ ok: false, error: "Invalid prompt." }, { status: 400 });

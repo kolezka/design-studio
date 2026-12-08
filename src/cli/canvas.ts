@@ -15,7 +15,7 @@ export function runCanvas(args: string[]): void {
   // The key is the only thing that lets a page talk to the session, so it never leaves this
   // process except in the address printed for the user. Any local process can load the page.
   const chatKey = randomBytes(24).toString("hex");
-  const server = startCanvasServer({ root, port: wholeNumber("port", values.port, 0), chatKey, channel: values.channel });
+  const server = startCanvasServer({ root, port: wholeNumber("port", values.port, 0), chatKey, channel: values.channel, sessionProject: values["session-project"] ? resolve(values["session-project"]) : undefined });
   const address = `http://127.0.0.1:${server.port}/${values.channel ? `?key=${chatKey}` : ""}`;
   console.log(`Design canvas on ${address} (${root}). Stop it with: kill ${process.pid}`);
   if (values.open) openInBrowser(address);
@@ -30,12 +30,13 @@ function parseOptions(args: string[]) {
         port: { type: "string", default: "4870" },
         open: { type: "boolean", default: false },
         // DSH carries prompts itself and must not pick up a Claude Code session's channel.
+        "session-project": { type: "string" },
         channel: { type: "boolean", default: true },
       },
       allowNegative: true,
     });
   } catch (error) {
-    throw new CliError(`${(error as Error).message}\nusage: design-studio canvas [--dir .design] [--port 4870] [--open] [--no-channel]`);
+    throw new CliError(`${(error as Error).message}\nusage: design-studio canvas [--dir .design] [--port 4870] [--open] [--no-channel] [--session-project DIR]`);
   }
 }
 
