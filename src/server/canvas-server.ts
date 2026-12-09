@@ -31,14 +31,16 @@ export interface CanvasServerOptions {
   channel?: boolean;
   /** Explicit session project when drafts are stored in another worktree. */
   sessionProject?: string | undefined;
+  /** Processes whose channel is this canvas's own session; defaults to this process's ancestors. */
+  ancestors?: readonly number[];
 }
 
-export function startCanvasServer({ root, port, registry, chatKey = randomBytes(24).toString("hex"), channel: useChannel = true, sessionProject }: CanvasServerOptions): Bun.Server<undefined> {
+export function startCanvasServer({ root, port, registry, chatKey = randomBytes(24).toString("hex"), channel: useChannel = true, sessionProject, ancestors }: CanvasServerOptions): Bun.Server<undefined> {
   const draftsDir = join(root, "drafts");
   const changes = new ChangeFeed(root);
   const projectName = projectNameOf(root);
   const listDrafts = () => inReviewOrder(scanDrafts(draftsDir));
-  const channel = useChannel ? new ChannelLink(root, (message) => changes.broadcastChat(message), registry, sessionProject) : null;
+  const channel = useChannel ? new ChannelLink(root, (message) => changes.broadcastChat(message), registry, sessionProject, ancestors) : null;
   const hasKey = (value: string | null) => value !== null && value.length === chatKey.length && timingSafeEqual(Buffer.from(value), Buffer.from(chatKey));
 
   const respond = async (request: Request): Promise<Response> => {
