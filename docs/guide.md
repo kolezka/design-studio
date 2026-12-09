@@ -30,7 +30,8 @@ Right-click an element in a preview, or use Select element on a card and click o
 How the message reaches the session:
 
 - **DeepSeek Harness:** it steers the session's agent directly, and the answer appears in the DSH chat.
-- **Claude Code:** through a [channel](https://code.claude.com/docs/en/channels), a research preview. Start Claude Code with `claude --dangerously-load-development-channels plugin:design-studio@design-studio-local`. It needs a claude.ai login or a Console API key, and Team and Enterprise organizations must enable channels. Claude acknowledges each message in the dock and replies there when done.
+- **Claude Code:** no special start-up needed. When Claude opens the canvas it also starts a Monitor on `design-studio inbox`, which reads canvas messages from the plugin's MCP server and hands each one to the session as an event. Claude acknowledges each message in the dock and replies there when done. A Monitor lasts at most 30 minutes, so Claude re-arms it while the canvas runs; a message typed in that gap is kept and delivered when it is back. If you open the canvas yourself, ask Claude to start the canvas inbox.
+- **Claude Code with a [channel](https://code.claude.com/docs/en/channels)** (optional, a research preview): start Claude Code with `claude --dangerously-load-development-channels plugin:design-studio@<marketplace>`. Messages then arrive as channel events and no Monitor is needed. It needs a claude.ai login or a Console API key, and Team and Enterprise organizations must enable channels. If both are active, messages go only to the Monitor, so none arrives twice.
 
 Without a reachable session the dock says so, and Copy as text instead gives you the request to paste into the chat by hand.
 

@@ -32,7 +32,7 @@ bun scripts/bump-version.ts patch
 | `src/cli` | Argument parsing, messages and exit codes for `canvas`, `shot`, `brief`, the `activity` hook and the `channel` server | Bun |
 | `src/drafts` | Reading `.design/drafts` safely: no symlinks, no pipes, no odd names | Bun |
 | `src/server` | The canvas HTTP server, the change feed (drafts, activity, chat), page and draft assembly, the link to the channel | Bun |
-| `src/channel` | The MCP channel server Claude Code starts from `plugin.json`, and the registry canvas servers find it through | Bun |
+| `src/channel` | The MCP channel server Claude Code starts from `plugin.json`, the registry canvas servers find it through, and the `inbox` reader the Monitor tool runs when channels are off | Bun |
 | `src/screenshot` | Headless Chrome captures and the contact sheet | Bun |
 | `src/canvas` | The canvas page: `page.html`, `page.css` and its TypeScript | Browser |
 | `src/canvas/graph` | Drafts to version nodes: variants, parents, cycles, changes. No DOM | Browser, tests |

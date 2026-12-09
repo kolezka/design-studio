@@ -47,7 +47,7 @@ Each draft is a card with a live preview. Lines show which idea grew out of whic
 
 Keep the canvas open while Claude works: new versions appear as they are being written, and the theme and size switch without reloading anything.
 
-To ask for a change to one part of a draft, right-click that element. A chat dock opens with the element attached, and your message goes straight into the session (in Claude Code this uses a [channel](docs/guide.md#talking-to-the-session-from-the-canvas)). Without one, the dock gives you the request to paste into the chat.
+To ask for a change to one part of a draft, right-click that element. A chat dock opens with the element attached, and your message goes straight into the session (in Claude Code through a [Monitor on the canvas inbox](docs/guide.md#talking-to-the-session-from-the-canvas), no start-up flag needed). Without one, the dock gives you the request to paste into the chat.
 
 For a quick overview, Claude can also lay all drafts out on one image:
 

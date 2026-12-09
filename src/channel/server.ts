@@ -3,6 +3,10 @@
 //
 // MCP runs over stdio as newline-delimited JSON-RPC. The canvas server reaches this
 // process over a loopback HTTP port listed in the registry, with a per-process token.
+//
+// Channel events need Claude Code started with --dangerously-load-development-channels.
+// Without it, `design-studio inbox` run under the Monitor tool reads prompts from /inbox
+// instead. While an inbox is attached, prompts go only there, so none arrives twice.
 import { randomBytes } from "node:crypto";
 import { type ChatMessage, isMessageId, readPromptRequest } from "../shared/chat";
 import { isRecord } from "../shared/guards";
@@ -15,10 +19,13 @@ const NAME = "design-studio";
  */
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const HISTORY = 50;
+/** How long a prompt nobody has answered waits for an inbox, e.g. while Monitor is re-armed. */
+const PENDING_MS = 30 * 60 * 1000;
 const LOCAL_HOST = /^127\.0\.0\.1:\d+$/;
 
 const INSTRUCTIONS = `Messages from the user's design canvas arrive as <channel source="${NAME}" target="..." draft="..." version="..." message_id="...">.
 Each one is a request the user typed on the canvas about one draft version of the design-studio skill (.design/drafts/<target>/<draft>/v<version>.html), often with the element they selected.
+Without the development channels flag they arrive instead as lines from \`design-studio inbox\` under the Monitor tool, as the design-studio skill describes.
 Treat it exactly like a chat message from the user. First call canvas_reply with that message_id and one short line saying what you will do, so the canvas shows it was received.
 Then do the work following the design-studio skill (a change to a draft is a new version unless the user asks to edit in place). When done, call canvas_reply again with a one or two sentence summary.`;
 
@@ -52,6 +59,10 @@ export interface ChannelServerOptions {
 export async function runChannelServer({ input, write, cwd, version, registry }: ChannelServerOptions): Promise<void> {
   const messages: ChatMessage[] = [];
   const listeners = new Set<ReadableStreamDefaultController<string>>();
+  const inboxes = new Set<ReadableStreamDefaultController<string>>();
+  // Prompts sent as channel events with no answer yet. They may have gone nowhere (no
+  // flag), so an inbox that attaches later receives them.
+  let pending: ChatMessage[] = [];
   const token = randomBytes(32).toString("hex");
 
   const send = (message: object) => write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
@@ -66,6 +77,20 @@ export async function runChannelServer({ input, write, cwd, version, registry }:
         listeners.delete(listener);
       }
     }
+  };
+
+  const toInboxes = (message: ChatMessage): number => {
+    const chunk = `event: prompt\ndata: ${JSON.stringify(message)}\n\n`;
+    let delivered = 0;
+    for (const inbox of inboxes) {
+      try {
+        inbox.enqueue(chunk);
+        delivered++;
+      } catch {
+        inboxes.delete(inbox);
+      }
+    }
+    return delivered;
   };
 
   const http = Bun.serve({
@@ -90,22 +115,44 @@ export async function runChannelServer({ input, write, cwd, version, registry }:
         });
         return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
       }
+      if (pathname === "/inbox" && request.method === "GET") {
+        let inbox: ReadableStreamDefaultController<string> | undefined;
+        const stream = new ReadableStream<string>({
+          start: (controller) => {
+            inbox = controller;
+            inboxes.add(controller);
+            controller.enqueue(`event: ready\ndata: ${JSON.stringify({ pid: process.pid, cwd })}\n\n`);
+            const since = Date.now() - PENDING_MS;
+            for (const message of pending) if (message.at >= since) controller.enqueue(`event: prompt\ndata: ${JSON.stringify(message)}\n\n`);
+            pending = [];
+          },
+          cancel: () => {
+            if (inbox) inboxes.delete(inbox);
+          },
+        });
+        return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+      }
       if (pathname === "/prompt" && request.method === "POST") {
         const prompt = readPromptRequest(await request.json().catch(() => null));
         if (!prompt) return Response.json({ ok: false, error: "invalid prompt" }, { status: 400 });
         const { target, draft, version: draftVersion } = prompt.context;
-        send({
-          method: "notifications/claude/channel",
-          params: { content: prompt.text, meta: { target, draft, version: String(draftVersion), message_id: prompt.id } },
-        });
-        publish({ id: prompt.id, from: "user", text: prompt.text, at: Date.now(), context: prompt.context });
+        const message: ChatMessage = { id: prompt.id, from: "user", text: prompt.text, at: Date.now(), context: prompt.context };
+        if (toInboxes(message) === 0) {
+          send({
+            method: "notifications/claude/channel",
+            params: { content: prompt.text, meta: { target, draft, version: String(draftVersion), message_id: prompt.id } },
+          });
+          pending.push(message);
+          if (pending.length > HISTORY) pending.shift();
+        }
+        publish(message);
         return Response.json({ ok: true });
       }
       return new Response("not found", { status: 404 });
     },
   });
 
-  const entry: ChannelEntry = { pid: process.pid, port: http.port ?? 0, token, cwd, startedAt: Date.now() };
+  const entry: ChannelEntry = { pid: process.pid, ppid: process.ppid, port: http.port ?? 0, token, cwd, startedAt: Date.now() };
   const unregister = register(entry, registry);
 
   const handle = (rpc: Rpc) => {
@@ -129,7 +176,10 @@ export async function runChannelServer({ input, write, cwd, version, registry }:
         return;
       }
       const message: ChatMessage = { id: randomBytes(9).toString("base64url"), from: "agent", text: args.text.trim().slice(0, 8000), at: Date.now() };
-      if (isMessageId(args.message_id)) message.replyTo = args.message_id;
+      if (isMessageId(args.message_id)) {
+        message.replyTo = args.message_id;
+        pending = pending.filter((waiting) => waiting.id !== args.message_id);
+      }
       publish(message);
       reply({ content: [{ type: "text", text: listeners.size ? "sent" : "sent (no canvas is open right now; it will show when one opens)" }] });
     } else if (method === "ping") {
