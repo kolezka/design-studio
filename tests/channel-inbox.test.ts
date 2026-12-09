@@ -181,3 +181,84 @@ test("when the session ends, an attached inbox reports it and exits non-zero", a
   expect(JSON.parse(out.at(-1)!)).toMatchObject({ type: "error" });
   expect(out.at(-1)).toContain("stopped");
 }, 15_000);
+
+// A session started in the main checkout that works in a worktree: drafts and the canvas
+// live in the worktree, the channel is registered with the main checkout.
+function gitRepoWithWorktree(name: string) {
+  const main = join(scratch, name, "main");
+  const tree = join(scratch, name, "tree");
+  mkdirSync(main, { recursive: true });
+  const git = (cwd: string, ...args: string[]) => {
+    const result = Bun.spawnSync(["git", "-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+    if (!result.success) throw new Error(`git ${args.join(" ")}: ${result.stderr.toString()}`);
+  };
+  git(main, "init", "-q");
+  git(main, "commit", "-q", "--allow-empty", "-m", "init");
+  git(main, "worktree", "add", "-q", tree);
+  mkdirSync(join(tree, ".design", "drafts"), { recursive: true });
+  return { main, tree };
+}
+
+test("a canvas in a worktree finds the channel of its session started in the main checkout", async () => {
+  const { main, tree } = gitRepoWithWorktree("session-tree");
+  const session: Proc = Bun.spawn(["bun", CLI, "channel"], { cwd: main, env: { ...env, CLAUDE_PROJECT_DIR: main }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  try {
+    await waitFor(() => findChannel(main, registry) ?? undefined, "main checkout channel");
+    const { startCanvasServer } = await import("../src/server/canvas-server");
+    const chatKey = "k".repeat(48);
+    const server = startCanvasServer({ root: join(tree, ".design"), registry, port: 0, chatKey });
+    try {
+      const state = await (await fetch(`http://127.0.0.1:${server.port}/api/chat`, { headers: { "x-design-studio-token": chatKey } })).json();
+      expect(state.transport).toBe("channel");
+    } finally {
+      server.stop(true);
+    }
+  } finally {
+    session.stdin.end();
+    await session.exited;
+  }
+}, 15_000);
+
+test("an inbox run from a worktree reads its own session's channel registered in the main checkout", async () => {
+  const { main, tree } = gitRepoWithWorktree("inbox-tree");
+  const session: Proc = Bun.spawn(["bun", CLI, "channel"], { cwd: main, env: { ...env, CLAUDE_PROJECT_DIR: main }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const { CLAUDE_PROJECT_DIR: _, ...noProject } = env;
+  const inbox: Proc = Bun.spawn(["bun", CLI, "inbox"], { cwd: tree, env: noProject, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const lines: Record<string, unknown>[] = [];
+  readLines(inbox.stdout, lines);
+  try {
+    const ready = await waitFor(() => lines.find((line) => line.type === "ready" || line.type === "error"), "inbox ready", 20_000);
+    expect(ready).toMatchObject({ type: "ready", channel_pid: session.pid });
+  } finally {
+    await stop(inbox);
+    session.stdin.end();
+    await session.exited;
+  }
+}, 30_000);
+
+test("a channel from another worktree of the same repository is used when no own session or exact project matches", () => {
+  const { main, tree } = gitRepoWithWorktree("same-repo");
+  const { tree: otherTree } = gitRepoWithWorktree("other-repo");
+  const dir = join(scratch, "same-repo-registry");
+  const base = { port: 1, token: "t".repeat(64), startedAt: 1 };
+  const unregister = register({ ...base, pid: process.pid, cwd: main }, dir);
+  try {
+    expect(findChannel(tree, dir)?.cwd).toBe(main);
+    expect(findChannel(otherTree, dir)).toBeNull();
+  } finally {
+    unregister();
+  }
+});
+
+test("the caller's own session wins even when it was started in an unrelated directory", () => {
+  const dir = join(scratch, "own-elsewhere");
+  const base = { port: 1, token: "t".repeat(64) };
+  const unregisterOwn = register({ ...base, pid: process.pid, ppid: 111, cwd: join(scratch, "elsewhere"), startedAt: 1 }, dir);
+  writeFileSync(join(dir, `${process.ppid}.json`), JSON.stringify({ ...base, pid: process.ppid, ppid: 222, cwd: project, startedAt: 2 }));
+  try {
+    expect(findChannel(project, dir, [111])?.ppid).toBe(111);
+    expect(findChannel(project, dir, [])?.ppid).toBe(222);
+  } finally {
+    unregisterOwn();
+  }
+});

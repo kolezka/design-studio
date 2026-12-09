@@ -1,7 +1,8 @@
-// The canvas server's side of the Claude Code channel: finds the channel of a session
-// running in this project, forwards prompts to it and relays its chat back to the canvas.
+// The canvas server's side of the Claude Code channel: finds the channel of the session that
+// started this canvas, or of one running in this project or repository, forwards prompts to
+// it and relays its chat back to the canvas.
 import { basename, dirname } from "node:path";
-import { type ChannelEntry, findChannel } from "../channel/registry";
+import { type ChannelEntry, ancestorPids, findChannel } from "../channel/registry";
 import { type ChatMessage, type PromptRequest, readChatMessage } from "../shared/chat";
 
 const RETRY_MS = 3000;
@@ -20,6 +21,7 @@ export class ChannelLink {
     private readonly onMessage: (message: ChatMessage) => void,
     private readonly registry?: string,
     sessionProject?: string,
+    private readonly ancestors: readonly number[] = ancestorPids(),
   ) {
     this.projectDir = sessionProject ?? projectDirOf(root);
     this.connect();
@@ -35,7 +37,7 @@ export class ChannelLink {
 
   async deliver(prompt: PromptRequest): Promise<Delivery> {
     // A session may have started since the last look.
-    const channel = this.connected ?? findChannel(this.projectDir, this.registry);
+    const channel = this.connected ?? findChannel(this.projectDir, this.registry, this.ancestors);
     if (!channel) return { ok: false, status: 503, error: "No Claude Code session with the design-studio channel is running in this project." };
     try {
       const response = await fetch(`http://127.0.0.1:${channel.port}/prompt`, {
@@ -53,7 +55,7 @@ export class ChannelLink {
 
   private connect(): void {
     clearTimeout(this.retry);
-    const channel = findChannel(this.projectDir, this.registry);
+    const channel = findChannel(this.projectDir, this.registry, this.ancestors);
     if (!channel) {
       this.retry = setTimeout(() => this.connect(), RETRY_MS);
       this.retry.unref();

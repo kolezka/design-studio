@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { ancestorPids, runInbox } from "../channel/inbox";
+import { runInbox } from "../channel/inbox";
+import { ancestorPids } from "../channel/registry";
 import { CliError } from "./exit";
 
 /** `design-studio inbox`: prints canvas prompts as JSON lines, for the Monitor tool. */
