@@ -16,6 +16,10 @@ const USAGE = `usage: design-studio <command> [options]
   channel
       MCP channel server that carries canvas chat messages into this Claude Code session.
 
+  inbox [--session-project DIR]
+      Print canvas chat messages as JSON lines, for Claude Code's Monitor tool. Works without
+      --dangerously-load-development-channels.
+
   shot <draft.html> [--out file.png] [--width 1440] [--height 900] [--theme light|dark]
       Screenshot one draft.
 
@@ -29,6 +33,7 @@ const COMMANDS: Record<string, () => Promise<Command>> = {
   channel: async () => (await import("./channel")).runChannel,
   brief: async () => (await import("./brief")).runBrief,
   canvas: async () => (await import("./canvas")).runCanvas,
+  inbox: async () => (await import("./inbox")).runInboxCommand,
   shot: async () => (await import("./shot")).runShot,
 };
 

@@ -1,0 +1,183 @@
+// Canvas prompts without the development channels flag: a real `design-studio inbox`
+// process, as the Monitor tool runs it, reading from a real channel server.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runInbox } from "../src/channel/inbox";
+import { findChannel, register } from "../src/channel/registry";
+
+const CLI = join(import.meta.dir, "..", "bin", "design-studio");
+const scratch = mkdtempSync(join(tmpdir(), "design-studio-inbox-"));
+const project = join(scratch, "project");
+const registry = join(scratch, "channels");
+const env = { ...process.env, DESIGN_STUDIO_CHANNELS_DIR: registry, CLAUDE_PROJECT_DIR: project };
+
+type Proc = ReturnType<typeof Bun.spawn<"pipe", "pipe", "pipe">>;
+let channel: Proc;
+const rpc: Record<string, unknown>[] = [];
+let nextId = 1;
+
+function readLines(stream: ReadableStream<Uint8Array>, into: Record<string, unknown>[]) {
+  void (async () => {
+    let buffered = "";
+    for await (const chunk of stream) {
+      buffered += new TextDecoder().decode(chunk);
+      let newline = buffered.indexOf("\n");
+      while (newline !== -1) {
+        into.push(JSON.parse(buffered.slice(0, newline)));
+        buffered = buffered.slice(newline + 1);
+        newline = buffered.indexOf("\n");
+      }
+    }
+  })();
+}
+
+async function waitFor<T>(find: () => T | undefined, what: string, ms = 8000): Promise<T> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    const found = find();
+    if (found !== undefined) return found;
+    await Bun.sleep(25);
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
+async function call(method: string, params: object = {}) {
+  const id = nextId++;
+  channel.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+  channel.stdin.flush();
+  return waitFor(() => rpc.find((line) => line.id === id), method);
+}
+
+function channelEvents() {
+  return rpc.filter((line) => line.method === "notifications/claude/channel") as { params: { content: string; meta: Record<string, string> } }[];
+}
+
+async function prompt(id: string, text: string) {
+  const entry = await waitFor(() => findChannel(project, registry) ?? undefined, "channel registration");
+  const response = await fetch(`http://127.0.0.1:${entry.port}/prompt`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${entry.token}`, "content-type": "application/json" },
+    body: JSON.stringify({ id, text, context: { target: "home", draft: "hero", version: 1 } }),
+  });
+  expect(response.status).toBe(200);
+}
+
+function startInbox() {
+  const proc: Proc = Bun.spawn(["bun", CLI, "inbox"], { cwd: project, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const lines: Record<string, unknown>[] = [];
+  readLines(proc.stdout, lines);
+  return { proc, lines };
+}
+
+async function stop(proc: Proc) {
+  proc.kill();
+  await proc.exited;
+}
+
+beforeAll(async () => {
+  mkdirSync(join(project, ".design", "drafts", "home", "hero"), { recursive: true });
+  writeFileSync(join(project, ".design", "drafts", "home", "hero", "v1.html"), "<h1>Hero</h1>");
+  channel = Bun.spawn(["bun", CLI, "channel"], { cwd: project, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  readLines(channel.stdout, rpc);
+  await call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+});
+
+afterAll(async () => {
+  channel.stdin.end();
+  await channel.exited;
+  rmSync(scratch, { recursive: true, force: true });
+});
+
+test("with an inbox attached, a canvas prompt arrives as one JSON line and not as a channel event", async () => {
+  const inbox = startInbox();
+  try {
+    const ready = await waitFor(() => inbox.lines.find((line) => line.type === "ready"), "inbox ready");
+    expect(ready).toMatchObject({ source: "design-studio", channel_pid: channel.pid });
+
+    const before = channelEvents().length;
+    await prompt("inbox-0001", "Please update design draft home/hero (v1).\nRequested change: bigger heading");
+    const event = await waitFor(() => inbox.lines.find((line) => line.type === "prompt"), "inbox prompt");
+    expect(event).toEqual({
+      type: "prompt",
+      source: "design-studio",
+      message_id: "inbox-0001",
+      target: "home",
+      draft: "hero",
+      version: 1,
+      text: "Please update design draft home/hero (v1).\nRequested change: bigger heading",
+    });
+    await Bun.sleep(200);
+    expect(channelEvents().length).toBe(before);
+  } finally {
+    await stop(inbox.proc);
+  }
+});
+
+test("a prompt sent while no inbox listens reaches the next inbox, unless the agent already answered it", async () => {
+  // No inbox: the prompt goes out as a channel event, which without the flag reaches nobody.
+  await prompt("inbox-0002", "answered over the channel");
+  await prompt("inbox-0003", "lost without the flag");
+  await waitFor(() => (channelEvents().filter((e) => e.params.meta.message_id.startsWith("inbox-000")).length === 2 ? true : undefined), "two channel events");
+  const reply = await call("tools/call", { name: "canvas_reply", arguments: { text: "On it.", message_id: "inbox-0002" } });
+  expect((reply.result as { isError?: boolean }).isError).toBeUndefined();
+
+  const inbox = startInbox();
+  try {
+    await waitFor(() => inbox.lines.find((line) => line.type === "prompt"), "replayed prompt");
+    await Bun.sleep(200);
+    expect(inbox.lines.filter((line) => line.type === "prompt").map((line) => line.message_id)).toEqual(["inbox-0003"]);
+  } finally {
+    await stop(inbox.proc);
+  }
+
+  // Delivered once: a later inbox does not get it again.
+  const again = startInbox();
+  try {
+    await waitFor(() => again.lines.find((line) => line.type === "ready"), "inbox ready");
+    await Bun.sleep(200);
+    expect(again.lines.filter((line) => line.type === "prompt")).toEqual([]);
+  } finally {
+    await stop(again.proc);
+  }
+});
+
+test("the inbox picks its own session's channel over a newer one in the same project", () => {
+  const dir = join(scratch, "pick");
+  const base = { port: 1, token: "t".repeat(64), cwd: project };
+  // Both pids must be alive; this process stands in for both servers.
+  const unregisterOwn = register({ ...base, pid: process.pid, ppid: 111, startedAt: 1 }, dir);
+  writeFileSync(join(dir,`${process.ppid}.json`), JSON.stringify({ ...base, pid: process.ppid, ppid: 222, startedAt: 2 }));
+  try {
+    expect(findChannel(project, dir)?.ppid).toBe(222);
+    expect(findChannel(project, dir, [999, 111])?.ppid).toBe(111);
+    expect(findChannel(project, dir, [333])?.ppid).toBe(222);
+  } finally {
+    unregisterOwn();
+  }
+});
+
+test("with no channel server for the project the inbox says so and fails, instead of staying silent", async () => {
+  const out: string[] = [];
+  const code = await runInbox({ projectDir: join(scratch, "nowhere"), registry, write: (line) => out.push(line), waitMs: 100 });
+  expect(code).toBe(1);
+  expect(out).toHaveLength(1);
+  expect(JSON.parse(out[0]!)).toMatchObject({ type: "error" });
+  expect(out[0]).toContain("No design-studio channel server");
+});
+
+test("when the session ends, an attached inbox reports it and exits non-zero", async () => {
+  const other = join(scratch, "ending");
+  mkdirSync(other, { recursive: true });
+  const session: Proc = Bun.spawn(["bun", CLI, "channel"], { cwd: other, env: { ...env, CLAUDE_PROJECT_DIR: other }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const out: string[] = [];
+  await waitFor(() => findChannel(other, registry) ?? undefined, "second channel");
+  const done = runInbox({ projectDir: other, registry, write: (line) => out.push(line), waitMs: 300 });
+  await waitFor(() => (out.some((line) => line.includes('"ready"')) ? true : undefined), "inbox ready");
+  session.stdin.end();
+  await session.exited;
+  expect(await done).toBe(1);
+  expect(JSON.parse(out.at(-1)!)).toMatchObject({ type: "error" });
+  expect(out.at(-1)).toContain("stopped");
+}, 15_000);
