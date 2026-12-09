@@ -30,8 +30,10 @@ export function register(entry: ChannelEntry, dir = registryDir()): () => void {
 }
 
 /**
- * The newest live channel whose session runs in `projectDir`, or null. With `ancestors`, a
- * channel started by one of those processes wins: that is the caller's own session.
+ * The channel for a caller in `projectDir`, or null. First choice is a channel started by one
+ * of `ancestors`: the caller's own session, wherever it started. Then the newest in the same
+ * project, then the newest in another worktree of the same git repository, since a session
+ * started in the main checkout often works in a worktree.
  */
 export function findChannel(projectDir: string, dir = registryDir(), ancestors: readonly number[] = []): ChannelEntry | null {
   const project = canonical(projectDir);
@@ -41,16 +43,48 @@ export function findChannel(projectDir: string, dir = registryDir(), ancestors: 
   } catch {
     return null;
   }
-  let best: ChannelEntry | null = null;
+  const newest = (a: ChannelEntry | null, b: ChannelEntry) => (!a || b.startedAt > a.startedAt ? b : a);
   let own: ChannelEntry | null = null;
+  let sameProject: ChannelEntry | null = null;
+  let sameRepo: ChannelEntry | null = null;
   for (const name of names) {
     if (!name.endsWith(".json")) continue;
     const entry = readEntry(join(dir, name));
-    if (!entry || canonical(entry.cwd) !== project || !isAlive(entry.pid)) continue;
-    if (!best || entry.startedAt > best.startedAt) best = entry;
-    if (entry.ppid !== undefined && ancestors.includes(entry.ppid) && (!own || entry.startedAt > own.startedAt)) own = entry;
+    if (!entry || !isAlive(entry.pid)) continue;
+    if (entry.ppid !== undefined && ancestors.includes(entry.ppid)) own = newest(own, entry);
+    else if (canonical(entry.cwd) === project) sameProject = newest(sameProject, entry);
+    else if (!own && !sameProject) {
+      const repo = gitRepoOf(project);
+      if (repo && gitRepoOf(entry.cwd) === repo) sameRepo = newest(sameRepo, entry);
+    }
   }
-  return own ?? best;
+  return own ?? sameProject ?? sameRepo;
+}
+
+/** This process and its parent, grandparent and so on, as far as `ps` can see. */
+export function ancestorPids(start = process.pid): number[] {
+  const pids: number[] = [];
+  let pid = start;
+  while (pid > 1 && pids.length < 32 && !pids.includes(pid)) {
+    pids.push(pid);
+    const result = Bun.spawnSync(["ps", "-o", "ppid=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" });
+    const parent = Number.parseInt(result.stdout.toString().trim(), 10);
+    if (!result.success || !Number.isSafeInteger(parent)) break;
+    pid = parent;
+  }
+  return pids;
+}
+
+const repos = new Map<string, string | null>();
+
+/** The git common dir shared by all worktrees of the repository holding `path`, or null. */
+function gitRepoOf(path: string): string | null {
+  const key = canonical(path);
+  if (repos.has(key)) return repos.get(key)!;
+  const result = Bun.spawnSync(["git", "-C", key, "rev-parse", "--path-format=absolute", "--git-common-dir"], { stdout: "pipe", stderr: "ignore" });
+  const repo = result.success ? canonical(result.stdout.toString().trim()) : null;
+  repos.set(key, repo);
+  return repo;
 }
 
 function readEntry(file: string): ChannelEntry | null {

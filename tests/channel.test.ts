@@ -169,7 +169,8 @@ test("a separate drafts directory can be paired with an explicit session project
   const { startCanvasServer } = await import("../src/server/canvas-server");
   for (const [sessionProject, expected] of [[undefined, null], [project, "channel"]] as const) {
     const chatKey = "k".repeat(48);
-    const server = startCanvasServer({ root, registry, port: 0, chatKey, sessionProject });
+    // No ancestors: this test process started the channel, which would make it the canvas's own session.
+    const server = startCanvasServer({ root, registry, port: 0, chatKey, sessionProject, ancestors: [] });
     try {
       const state = await (await fetch(`http://127.0.0.1:${server.port}/api/chat`, { headers: { "x-design-studio-token": chatKey } })).json();
       expect(state.transport).toBe(expected);

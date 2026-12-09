@@ -89,17 +89,3 @@ async function waitForChannel(projectDir: string, registry: string | undefined, 
     await Bun.sleep(RETRY_MS);
   }
 }
-
-/** This process's parent, grandparent and so on, as far as `ps` can see. */
-export function ancestorPids(start = process.ppid): number[] {
-  const pids: number[] = [];
-  let pid = start;
-  while (pid > 1 && pids.length < 32 && !pids.includes(pid)) {
-    pids.push(pid);
-    const result = Bun.spawnSync(["ps", "-o", "ppid=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" });
-    const parent = Number.parseInt(result.stdout.toString().trim(), 10);
-    if (!result.success || !Number.isSafeInteger(parent)) break;
-    pid = parent;
-  }
-  return pids;
-}
