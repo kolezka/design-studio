@@ -20,7 +20,7 @@ describe("draft names", () => {
 });
 
 describe("review order", () => {
-  const summary = (id: string, status?: unknown) => ({ target: "home", id, meta: status === undefined ? {} : { status }, metaError: null, versions: [1], versionHashes: {} });
+  const summary = (id: string, status?: unknown) => ({ target: "home", id, meta: status === undefined ? {} : { status }, metaError: null, versions: [1], versionHashes: {}, createdAt: null });
 
   test("baseline, selected, candidates, rejected, then anything else, by name within each", () => {
     const [{ drafts } = { drafts: [] }] = inReviewOrder([

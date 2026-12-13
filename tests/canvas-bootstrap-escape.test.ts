@@ -37,7 +37,7 @@ test.skipIf(!chrome || !browser)("hostile bootstrap data round trips without exe
   const base = `http://127.0.0.1:${server.port}`;
   await run("open", `${base}/control`);
   expect(await evaluate("globalThis.injected === true")).toBe(true);
-  await run("open", `${base}/?static=1`);
+  await run("open", `${base}/?view=history&static=1`);
   const result = await evaluate(`(() => ({ project: document.querySelector('#project').textContent, root: document.querySelector('#project').title, injected: globalThis.injected === true }))()`);
   expect(result).toEqual({ project, root, injected: false });
 }, 60_000);

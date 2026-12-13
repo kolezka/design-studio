@@ -76,7 +76,7 @@ const READY = `(() => { const f = ${FRAME}; return !!f && f.dataset.ready === f.
 
 test.skipIf(!CHROME || !BROWSER)("light, dark and the preview size switch in place: no page or draft reload", async () => {
   const url = await startCanvas();
-  await browser("open", `${url}&theme=light&w=1440&h=900&static=1`);
+  await browser("open", `${url}&view=history&theme=light&w=1440&h=900&static=1`);
   await waitFor(READY);
   await evaluate(`(window.__alive = true, window.__themes = [], addEventListener("message", (e) => e.data && e.data.type === "test-theme" && window.__themes.push(e.data.dark)), true)`);
   const before = await evaluate(`({ nonce: ${FRAME}.dataset.nonce, src: ${FRAME}.getAttribute("src"), transform: document.querySelector("#world").style.transform })`);
@@ -97,7 +97,7 @@ test.skipIf(!CHROME || !BROWSER)("light, dark and the preview size switch in pla
 
 test.skipIf(!CHROME || !BROWSER)("a version the agent is writing appears as a placeholder, then turns into its preview", async () => {
   const url = await startCanvas();
-  await browser("open", url);
+  await browser("open", `${url}&view=history`);
   await waitFor(`document.querySelector("#status").textContent.includes("connected")`);
   const live = join(root, ".design", ".live", "writing");
   mkdirSync(live, { recursive: true });
@@ -118,7 +118,7 @@ test.skipIf(!CHROME || !BROWSER)("a version the agent is writing appears as a pl
   expect(await evaluate(`document.querySelectorAll('article[data-node="home/hero/v2"]').length`)).toBe(1);
 }, 60_000);
 
-test.skipIf(!CHROME || !BROWSER)("the chat dock sends the selected element to the session and shows the agent's answer", async () => {
+for (const mode of ["history", "editor"] as const) test.skipIf(!CHROME || !BROWSER)(`${mode} chat sends the selected element to the session and shows the agent's answer`, async () => {
   const registry = join(tmpdir(), `design-studio-channels-${process.pid}-${sessionNumber + 1}`);
   const env = { ...process.env, DESIGN_STUDIO_CHANNELS_DIR: registry };
   const url = await startCanvas(env);
@@ -137,13 +137,18 @@ test.skipIf(!CHROME || !BROWSER)("the chat dock sends the selected element to th
   })();
 
   try {
-    await browser("open", url);
-    await waitFor(READY);
-    // A right-click picks the draft and the element in one go, and opens the dock.
-    const point = await evaluate(`(() => { const r = ${FRAME}.getBoundingClientRect(); return { x: Math.round(r.left + 20), y: Math.round(r.top + 20) }; })()`);
+    await browser("open", mode === "history" ? `${url}&view=history` : url);
+    const frame = mode === "editor" ? `document.querySelector('#primaryBox iframe:not(.staged)')` : FRAME;
+    await waitFor(`(() => { const f = ${frame}; return !!f?.dataset.ready && f.dataset.ready === f.dataset.nonce; })()`);
+    const point = await evaluate(`(() => { const r = ${frame}.getBoundingClientRect(); return { x: Math.round(r.left + 20), y: Math.round(r.top + 20) }; })()`);
     await browser("mouse", "move", String(point.x), String(point.y));
     await browser("mouse", "down", "right");
     await browser("mouse", "up", "right");
+    if (mode === "editor") {
+      await waitFor(`document.querySelector("#selection").textContent.includes("Hero heading")`);
+      expect(await evaluate(`document.querySelector('#inspector').hidden`)).toBe(true);
+      await browser("click", "#chatToggle");
+    }
     await waitFor(`!document.querySelector("#inspector").hidden && document.querySelector("#selection").textContent.includes("Hero heading")`);
     expect(await evaluate(`document.querySelector("#chatDraft").textContent`)).toBe("home/hero · v1");
 

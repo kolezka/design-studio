@@ -1,19 +1,23 @@
-// Local server for the proposal canvas. It never writes to the design directory; the only
-// thing it sends anywhere is a prompt the user typed, to the session's channel.
+// Local server for the proposal canvas. It never writes to the design directory; it sends a
+// prompt the user typed to the session's channel and keeps done marks in private app state.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { isDirectory, isMissingFile, readRegularFile } from "../drafts/files";
 import { inReviewOrder, scanDrafts } from "../drafts/scan";
 import { type ChatState, readPromptRequest } from "../shared/chat";
-import { isDraftName } from "../shared/drafts";
+import { isDraftName, type TargetDrafts } from "../shared/drafts";
+import { isRecord } from "../shared/guards";
 import { ChangeFeed } from "./change-feed";
 import { ChannelLink } from "./channel-link";
+import { CompletionStateError, CompletionStore, isCompletionKey } from "./completion-store";
 import { instrumentDraft } from "./instrument-draft";
 import { renderCanvasPage } from "./page";
 
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost):\d+$/;
 const DRAFT_ROUTE = /^\/d\/([^/]+)\/([^/]+)\/(v\d+\.html)$/;
 const HTML = "text/html; charset=utf-8";
+const MAX_WORKSPACE_BODY = 4096;
+const NO_STORE = { "cache-control": "no-store" };
 
 export interface CanvasServerOptions {
   /** The design directory, the one that contains `drafts/`. */
@@ -33,14 +37,19 @@ export interface CanvasServerOptions {
   sessionProject?: string | undefined;
   /** Processes whose channel is this canvas's own session; defaults to this process's ancestors. */
   ancestors?: readonly number[];
+  /** Private app state for done marks; defaults to the user's state folder. Tests point it at a scratch folder. */
+  stateDir?: string;
 }
 
-export function startCanvasServer({ root, port, registry, chatKey = randomBytes(24).toString("hex"), channel: useChannel = true, sessionProject, ancestors }: CanvasServerOptions): Bun.Server<undefined> {
+export function startCanvasServer({ root, port, registry, chatKey = randomBytes(24).toString("hex"), channel: useChannel = true, sessionProject, ancestors, stateDir }: CanvasServerOptions): Bun.Server<undefined> {
   const draftsDir = join(root, "drafts");
   const changes = new ChangeFeed(root);
   const projectName = projectNameOf(root);
   const listDrafts = () => inReviewOrder(scanDrafts(draftsDir));
   const channel = useChannel ? new ChannelLink(root, (message) => changes.broadcastChat(message), registry, sessionProject, ancestors) : null;
+  let completion: CompletionStore | undefined;
+  // Made on first use, so a state folder that cannot be used fails that request, not the canvas.
+  const completionStore = () => (completion ??= new CompletionStore(root, stateDir));
   const hasKey = (value: string | null) => value !== null && value.length === chatKey.length && timingSafeEqual(Buffer.from(value), Buffer.from(chatKey));
 
   const respond = async (request: Request): Promise<Response> => {
@@ -82,6 +91,30 @@ export function startCanvasServer({ root, port, registry, chatKey = randomBytes(
         ? Response.json({ ok: true, transport: "channel" })
         : Response.json({ ok: false, error: delivery.error }, { status: delivery.status });
     }
+    if (url.pathname === "/api/workspace") {
+      if (request.method === "GET" || request.method === "HEAD") {
+        // No key needed: it only names drafts and variants that /api/drafts already shows.
+        try {
+          return Response.json({ done: visibleDone(completionStore().read(), listDrafts()) }, { headers: NO_STORE });
+        } catch (error) {
+          return completionFailure(error);
+        }
+      }
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "GET, HEAD, POST" } });
+      if (request.headers.get("origin") !== `http://${host}`) return new Response("forbidden origin", { status: 403 });
+      if (!request.headers.get("content-type")?.startsWith("application/json")) return new Response("expected JSON", { status: 415 });
+      if (!hasKey(request.headers.get("x-design-studio-token"))) return Response.json({ error: "Open the full canvas URL printed at startup, including its current ?key= parameter, to mark work done." }, { status: 403 });
+      const change = readWorkspaceRequest(await request.text());
+      if (!change) return Response.json({ error: "Invalid completion change." }, { status: 400 });
+      const targets = listDrafts();
+      // Undoing is always allowed, so a mark left by a draft that has gone can be cleared.
+      if (change.done && !visibleKeys(targets).has(change.key)) return Response.json({ error: "No such variant or draft." }, { status: 404 });
+      try {
+        return Response.json({ done: visibleDone(await completionStore().set(change.key, change.done), targets) }, { headers: NO_STORE });
+      } catch (error) {
+        return completionFailure(error);
+      }
+    }
     if (url.pathname === "/events") return changes.subscribe({ chat: hasKey(url.searchParams.get("key")) });
     return draftResponse(draftsDir, url.pathname) ?? new Response("not found", { status: 404 });
   };
@@ -93,6 +126,43 @@ export function startCanvasServer({ root, port, registry, chatKey = randomBytes(
     if ((error as { code?: string } | null)?.code !== "EADDRINUSE") throw error;
     return listen(0);
   }
+}
+
+/** Keys of the variants and drafts the canvas shows now. */
+function visibleKeys(targets: TargetDrafts[]): Set<string> {
+  const keys = new Set<string>();
+  for (const { target, drafts } of targets) {
+    for (const draft of drafts) {
+      keys.add(`draft:${target}/${draft.id}`);
+      if (isDraftName(draft.meta.variant)) keys.add(`variant:${draft.meta.variant}`);
+    }
+  }
+  return keys;
+}
+
+function visibleDone(done: string[], targets: TargetDrafts[]): string[] {
+  const visible = visibleKeys(targets);
+  return done.filter((key) => visible.has(key));
+}
+
+/** `{key, done}` and nothing else, or null. */
+function readWorkspaceRequest(body: string): { key: string; done: boolean } | null {
+  if (body.length > MAX_WORKSPACE_BODY) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!isRecord(value) || Object.keys(value).length !== 2 || !isCompletionKey(value.key) || typeof value.done !== "boolean") return null;
+  return { key: value.key, done: value.done };
+}
+
+/** A record that cannot be trusted is an error, never an empty list. */
+function completionFailure(error: unknown): Response {
+  console.error("Completion state:", error);
+  const message = error instanceof CompletionStateError ? error.message : "The completion record could not be used.";
+  return Response.json({ error: message }, { status: 500, headers: NO_STORE });
 }
 
 /** The header names the project, not the path: `app/.design` is shown as `app`. */

@@ -41,7 +41,7 @@ test.skipIf(!CHROME || !BROWSER)("keyboard selection reaches a nonfocusable head
     output += new TextDecoder().decode(value);
   }
   const url = /http:\/\/127\.0\.0\.1:\d+\//.exec(output)![0];
-  await browser("open", `${url}?static=1`);
+  await browser("open", `${url}?view=history&static=1`);
   await browser("wait", "--text", "variant");
   expect(await evaluate(`document.querySelector('article iframe').getAttribute('sandbox')`)).toBe("allow-scripts");
   await browser("focus", "article button");

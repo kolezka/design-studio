@@ -20,7 +20,7 @@ async function run(...args: string[]) {
 async function evaluate(js: string) { return JSON.parse(await run("eval", "--json", js)).data.result; }
 async function openFullPreview() {
   await run("set", "viewport", "1600", "1000");
-  await run("open", `http://127.0.0.1:${server.port}/?static=1`);
+  await run("open", `http://127.0.0.1:${server.port}/?view=history&static=1`);
   await run("wait", "--text", "First");
   await run("find", "text", "Full preview", "click");
   await run("wait", "--fn", "document.querySelector('#dialog').open && document.querySelector('#dialogFrame').dataset.ready === document.querySelector('#dialogFrame').dataset.nonce");

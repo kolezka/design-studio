@@ -10,6 +10,8 @@ export interface Draft {
   /** Ascending, without duplicates, never empty. */
   versions: number[];
   versionHashes: Record<string, unknown>;
+  /** Milliseconds since the epoch; null when unknown, as from a server older than this field. */
+  createdAt: number | null;
 }
 
 /** Where a draft sits among the variants of a design. */

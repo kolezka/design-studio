@@ -56,7 +56,7 @@ test.skipIf(!CHROME || !BROWSER)("ignores stale document selection messages afte
     output += new TextDecoder().decode(value);
   }
   const url = /http:\/\/127\.0\.0\.1:\d+\//.exec(output)![0];
-  await browser("open", `${url}?static=1`);
+  await browser("open", `${url}?view=history&static=1`);
   await browser("wait", "--text", "variant");
   await evaluate(`window.raceMessages = []; window.addEventListener('message', e => { if (e.source === document.querySelector('#dialogFrame').contentWindow) window.raceMessages.push({ origin:e.origin, data:e.data }); }); true`);
   await evaluate(`document.querySelector('article[data-node="home/variant/v2"] .node-footer button:nth-of-type(2)').click(); true`);

@@ -41,7 +41,7 @@ async function start(reduced = false) {
   }
   await run("set", "viewport", "1600", "1000");
   if (reduced) await run("set", "media", "light", "reduced-motion");
-  await run("open", output.match(/http:\/\/127\.0\.0\.1:\d+\//)![0]);
+  await run("open", `${output.match(/http:\/\/127\.0\.0\.1:\d+\//)![0]}?view=history`);
   await until("document.querySelector('#status').textContent.includes('connected') && document.querySelector('[data-node=\"home/draft/v2\"]') && document.querySelector('[data-target=\"home/draft/v2\"]')");
   await evaluate(`(() => {
     window.motionCalls = [];

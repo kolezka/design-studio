@@ -8,7 +8,7 @@
 // Without it, `design-studio inbox` run under the Monitor tool reads prompts from /inbox
 // instead. While an inbox is attached, prompts go only there, so none arrives twice.
 import { randomBytes } from "node:crypto";
-import { type ChatMessage, isMessageId, readPromptRequest } from "../shared/chat";
+import { type ChatMessage, isMessageId, isProjectContext, type PromptContext, readPromptRequest } from "../shared/chat";
 import { isRecord } from "../shared/guards";
 import { type ChannelEntry, register } from "./registry";
 
@@ -19,15 +19,22 @@ const NAME = "design-studio";
  */
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const HISTORY = 50;
+/** How many accepted prompt ids are remembered for retries; far more than a canvas retries. */
+const ACCEPTED = 500;
 /** How long a prompt nobody has answered waits for an inbox, e.g. while Monitor is re-armed. */
 const PENDING_MS = 30 * 60 * 1000;
 const LOCAL_HOST = /^127\.0\.0\.1:\d+$/;
 
-const INSTRUCTIONS = `Messages from the user's design canvas arrive as <channel source="${NAME}" target="..." draft="..." version="..." message_id="...">.
-Each one is a request the user typed on the canvas about one draft version of the design-studio skill (.design/drafts/<target>/<draft>/v<version>.html), often with the element they selected.
+const INSTRUCTIONS = `Messages from the user's design canvas arrive as <channel source="${NAME}" target="..." draft="..." version="..." message_id="..."> when they are about one draft version of the design-studio skill (.design/drafts/<target>/<draft>/v<version>.html), often with the element they selected, or as <channel source="${NAME}" scope="project" message_id="..."> when the user typed them with no draft open, about the whole project.
 Without the development channels flag they arrive instead as lines from \`design-studio inbox\` under the Monitor tool, as the design-studio skill describes.
 Treat it exactly like a chat message from the user. First call canvas_reply with that message_id and one short line saying what you will do, so the canvas shows it was received.
-Then do the work following the design-studio skill (a change to a draft is a new version unless the user asks to edit in place). When done, call canvas_reply again with a one or two sentence summary.`;
+Then do what the text asks, following the design-studio skill. A project message names no draft: answer it, and create a new variant only when the text asks for one. A refinement of a draft version adds a new version to the same draft, unless the user asks to edit in place; never fork a new draft for it. Start a new variant only when the text asks for one. Restoring an earlier version adds it again as a new version; old versions are never overwritten. Never mark a variant done or resumed; only the user does that. When done, call canvas_reply again with a one or two sentence summary.`;
+
+/** Channel attributes for a prompt. A version prompt keeps the attributes it always had. */
+function channelMeta(context: PromptContext, messageId: string): Record<string, string> {
+  if (isProjectContext(context)) return { scope: "project", message_id: messageId };
+  return { target: context.target, draft: context.draft, version: String(context.version), message_id: messageId };
+}
 
 const REPLY_TOOL = {
   name: "canvas_reply",
@@ -63,6 +70,8 @@ export async function runChannelServer({ input, write, cwd, version, registry }:
   // Prompts sent as channel events with no answer yet. They may have gone nowhere (no
   // flag), so an inbox that attaches later receives them.
   let pending: ChatMessage[] = [];
+  // Accepted prompt ids and their payloads: a retry after a lost response is acknowledged, not delivered again.
+  const accepted = new Map<string, string>();
   const token = randomBytes(32).toString("hex");
 
   const send = (message: object) => write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
@@ -135,13 +144,18 @@ export async function runChannelServer({ input, write, cwd, version, registry }:
       if (pathname === "/prompt" && request.method === "POST") {
         const prompt = readPromptRequest(await request.json().catch(() => null));
         if (!prompt) return Response.json({ ok: false, error: "invalid prompt" }, { status: 400 });
-        const { target, draft, version: draftVersion } = prompt.context;
+        // From here to the end nothing awaits, so a concurrent duplicate sees this record.
+        const fingerprint = JSON.stringify([prompt.text, prompt.context]);
+        const seen = accepted.get(prompt.id);
+        if (seen !== undefined) {
+          if (seen !== fingerprint) return Response.json({ ok: false, error: "a different prompt already used this id" }, { status: 409 });
+          return Response.json({ ok: true, duplicate: true });
+        }
+        accepted.set(prompt.id, fingerprint);
+        if (accepted.size > ACCEPTED) accepted.delete(accepted.keys().next().value!);
         const message: ChatMessage = { id: prompt.id, from: "user", text: prompt.text, at: Date.now(), context: prompt.context };
         if (toInboxes(message) === 0) {
-          send({
-            method: "notifications/claude/channel",
-            params: { content: prompt.text, meta: { target, draft, version: String(draftVersion), message_id: prompt.id } },
-          });
+          send({ method: "notifications/claude/channel", params: { content: prompt.text, meta: channelMeta(prompt.context, prompt.id) } });
           pending.push(message);
           if (pending.length > HISTORY) pending.shift();
         }

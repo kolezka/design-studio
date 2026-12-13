@@ -33,7 +33,7 @@ test.skipIf(!browser || !chrome)("live updates add version nodes without replaci
   server = Bun.spawn(["bun", join(import.meta.dir, "..", "bin", "design-studio"), "canvas", "--port", "0"], { cwd: root, stdout: "pipe", stderr: "pipe" });
   const reader = server.stdout.getReader(); let output = "";
   while (!/http:\/\/127\.0\.0\.1:\d+\//.test(output)) { const next = await reader.read(); if (next.done) throw new Error("server exited"); output += new TextDecoder().decode(next.value); }
-  await run("open", output.match(/http:\/\/127\.0\.0\.1:\d+\//)![0]);
+  await run("open", `${output.match(/http:\/\/127\.0\.0\.1:\d+\//)![0]}?view=history`);
   await run("wait", "--text", "draft");
   await until("document.querySelector('#status').textContent.includes('connected')");
   writeFileSync(join(dir, "v2.html"), "<h1>Second</h1>");
@@ -57,7 +57,7 @@ test.skipIf(!browser || !chrome)("live version updates preserve the selected pre
   const reader = server.stdout.getReader(); let output = "";
   while (!/http:\/\/127\.0\.0\.1:\d+\//.test(output)) { const next = await reader.read(); if (next.done) throw new Error("server exited"); output += new TextDecoder().decode(next.value); }
   await run("set", "viewport", "1600", "1000");
-  await run("open", output.match(/http:\/\/127\.0\.0\.1:\d+\//)![0]);
+  await run("open", `${output.match(/http:\/\/127\.0\.0\.1:\d+\//)![0]}?view=history`);
   await until("document.querySelector('#status').textContent.includes('connected')");
   await evalJs(`(Array.from(document.querySelector('article .node-footer').querySelectorAll('button')).find(b => b.textContent === 'Full preview').click(), true)`);
   await until("document.querySelector('#dialog').open && document.querySelector('#dialogFrame').dataset.ready === document.querySelector('#dialogFrame').dataset.nonce");

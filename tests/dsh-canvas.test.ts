@@ -14,6 +14,8 @@ const scratch = mkdtempSync(join(tmpdir(), "design-studio-dsh-canvas-"));
 const withDrafts = join(scratch, "with-drafts");
 const withoutDrafts = join(scratch, "without-drafts");
 const directories: Record<string, string> = { drafted: withDrafts, fresh: withDrafts, empty: withoutDrafts };
+// Completion marks written through the spawned canvas stay in scratch, never in the real app state.
+process.env.DESIGN_STUDIO_STATE_DIR = join(scratch, "state");
 
 let signedIn = true;
 const hostEvents: Record<string, (payload: unknown) => void> = {};
@@ -79,7 +81,11 @@ test("only live sessions and read requests are served", async () => {
 test("a session without drafts gets a page that says so", async () => {
   const response = await fetch(`${base}/design-studio/empty/`);
   expect(response.status).toBe(200);
-  expect(await response.text()).toContain("No drafts yet");
+  const html = await response.text();
+  expect(html).toContain("No drafts yet");
+  // No meta refresh: it would wipe what the user is typing.
+  expect(html).not.toContain('http-equiv="refresh"');
+  expect(html).toContain("context: { scope: 'project' }");
   expect((await fetch(`${base}/design-studio/empty/api/drafts`)).status).toBe(404);
 });
 
@@ -138,8 +144,60 @@ describe("prompts from the canvas", () => {
     expect(steered[0]!.content[0]!.text).toContain("Requested change: bigger heading");
 
     hostEvents["agent/disposed"]!({ agent });
-    expect((await post("drafted", prompt)).status).toBe(503);
+    expect((await post("drafted", { ...prompt, id: "message-0002" })).status).toBe(503);
     expect(await (await fetch(`${base}/design-studio/drafted/api/chat`)).json()).toEqual({ transport: null, messages: [] });
+  });
+
+  test("a project prompt steers the agent with its scope and names no draft; a legacy version prompt names its draft", async () => {
+    const steered: { content: { text: string }[] }[] = [];
+    const agent = { session: { header: { id: "drafted" } }, steer: (message: (typeof steered)[number]) => steered.push(message) };
+    hostEvents["agent/created"]!({ agent });
+    try {
+      const project = { id: "project-0001", text: "Start a new variant: a calmer onboarding direction", context: { scope: "project" } };
+      expect(await (await post("drafted", project)).json()).toEqual({ ok: true, transport: "dsh" });
+      expect(await (await post("drafted", { ...prompt, id: "message-0003" })).json()).toEqual({ ok: true, transport: "dsh" });
+      expect(steered.map((message) => message.content[0]!.text)).toEqual([
+        "Message from the design canvas (scope: project, no draft open):\nStart a new variant: a calmer onboarding direction",
+        `Message from the design canvas (draft home/hero v1):\n${prompt.text}`,
+      ]);
+      // One scope only: a project prompt that also names a draft, or an unknown scope, is refused.
+      expect((await post("drafted", { ...project, context: { scope: "project", target: "home", draft: "hero", version: 1 } })).status).toBe(400);
+      expect((await post("drafted", { ...project, context: { scope: "view" } })).status).toBe(400);
+      expect((await post("drafted", { ...project, context: [] })).status).toBe(400);
+      // A missing name must not pass as the string "undefined".
+      expect((await post("drafted", { ...prompt, context: { draft: "hero", version: 1 } })).status).toBe(400);
+      expect((await post("drafted", { ...prompt, context: { target: "home", version: 1 } })).status).toBe(400);
+      expect(steered).toHaveLength(2);
+    } finally {
+      hostEvents["agent/disposed"]!({ agent });
+    }
+  });
+
+  test("a retried prompt id steers once and is acknowledged; a different payload under that id is refused", async () => {
+    const steered: string[] = [];
+    const agent = { session: { header: { id: "drafted" } }, steer: (message: { content: { text: string }[] }) => steered.push(message.content[0]!.text) };
+    const fork = { id: "retry-0001", text: "Please fork design draft home/hero (v1) into a new variant.", context: { target: "home", draft: "hero", version: 1 } };
+    // No agent: nothing was sent, so the same id may be retried once one runs.
+    hostEvents["agent/disposed"]!({ agent });
+    expect((await post("drafted", fork)).status).toBe(503);
+    hostEvents["agent/created"]!({ agent });
+    try {
+      const answers = await Promise.all([post("drafted", fork), post("drafted", fork)]);
+      expect(answers.map((r) => r.status)).toEqual([200, 200]);
+      const bodies = await Promise.all(answers.map((r) => r.json()));
+      expect(bodies.filter((b) => b.duplicate === true)).toHaveLength(1);
+      expect(bodies.every((b) => b.ok === true && b.transport === "dsh")).toBe(true);
+      expect(await (await post("drafted", fork)).json()).toEqual({ ok: true, transport: "dsh", duplicate: true });
+      expect((await post("drafted", { ...fork, text: "something else" })).status).toBe(409);
+      expect((await post("drafted", { ...fork, context: { scope: "project" } })).status).toBe(409);
+      expect(steered).toHaveLength(1);
+      // Ids are per session: the same id in another session is its own prompt.
+      hostEvents["agent/created"]!({ agent: { session: { header: { id: "fresh" } }, steer: () => steered.push("fresh") } });
+      expect((await post("fresh", fork)).status).toBe(200);
+      expect(steered).toHaveLength(2);
+    } finally {
+      hostEvents["agent/disposed"]!({ agent });
+    }
   });
 
   test("are refused from another origin, as a form post, signed out, or malformed", async () => {
@@ -158,4 +216,46 @@ describe("prompts from the canvas", () => {
     }
     expect(steered).toEqual([]);
   });
+});
+
+describe("workspace completion through DSH", () => {
+  const url = () => `${base}/design-studio/drafted/api/workspace`;
+  const post = (body: unknown, headers: Record<string, string> = {}) =>
+    fetch(url(), { method: "POST", headers: { origin: base, "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+  test("cross-site, form, other-method and signed-out calls are refused by the adapter", async () => {
+    expect((await post({ key: "home", done: true }, { origin: "https://evil.example" })).status).toBe(403);
+    expect((await fetch(url(), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(403);
+    expect((await post({ key: "home", done: true }, { "content-type": "text/plain" })).status).toBe(415);
+    expect((await fetch(url(), { headers: { origin: "https://evil.example" } })).status).toBe(403);
+    expect((await fetch(url(), { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
+    const put = await fetch(url(), { method: "PUT", headers: { origin: base } });
+    expect({ status: put.status, allow: put.headers.get("allow") }).toEqual({ status: 405, allow: "GET, HEAD, POST" });
+    // Other canvas paths stay read-only.
+    expect((await fetch(`${base}/design-studio/drafted/api/drafts`, { method: "POST", headers: { origin: base } })).status).toBe(405);
+    signedIn = false;
+    try {
+      expect((await fetch(url())).status).toBe(401);
+      expect((await post({ key: "home", done: true })).status).toBe(401);
+    } finally {
+      signedIn = true;
+    }
+  });
+
+  // Needs the completion worker's GET/POST /api/workspace in src/server/canvas-server.ts.
+  test("GET and POST reach the adapter-spawned canvas with its key, and a browser-sent token is ignored", async () => {
+    mkdirSync(join(withDrafts, ".design/sessions"), { recursive: true });
+    writeFileSync(join(withDrafts, ".design/sessions/drafted"), "@legacy");
+    const read = async () => {
+      const response = await fetch(url(), { headers: { origin: base, "x-design-studio-token": "forged" } });
+      expect(response.status).toBe(200);
+      return (await response.json()) as { done: string[] };
+    };
+    expect(Array.isArray((await read()).done)).toBe(true);
+    const marked = await post({ key: "draft:home/hero", done: true });
+    expect(marked.status).toBe(200);
+    expect((await read()).done).toContain("draft:home/hero");
+    expect((await post({ key: "draft:home/hero", done: false })).status).toBe(200);
+    expect((await read()).done).not.toContain("draft:home/hero");
+  }, 30_000);
 });

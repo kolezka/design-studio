@@ -21,7 +21,7 @@ async function evaluate(js: string) { return JSON.parse(await run("eval", "--jso
 test.skipIf(!chrome || !browser)("full preview close remains clickable with the inspector open", async () => {
   for (const [width, height] of [[1600, 1000], [390, 844]]) {
     await run("set", "viewport", String(width), String(height));
-    await run("open", `http://127.0.0.1:${server.port}/?static=1`);
+    await run("open", `http://127.0.0.1:${server.port}/?view=history&static=1`);
     await run("wait", "--text", "First");
     await run("find", "text", "Full preview", "click");
     await run("wait", "--fn", "document.querySelector('#dialog').open && document.querySelector('#dialogFrame').dataset.ready === document.querySelector('#dialogFrame').dataset.nonce");

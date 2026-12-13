@@ -123,6 +123,33 @@ test("the agent's reply reaches the canvas chat, tied to the message it answers"
   expect(state.messages[1]).toMatchObject({ from: "agent", text: "Making the heading bigger in v2.", replyTo: "message-0001" });
 });
 
+test("a project prompt from the canvas page reaches the session with scope and no draft", async () => {
+  const response = await post({ id: "project-0001", text: "Question about the project: which direction is strongest?", context: { scope: "project" } });
+  expect(await response.json()).toEqual({ ok: true, transport: "channel" });
+  const event = await waitFor(
+    () => lines.find((line) => (line as { params?: { meta?: { message_id?: string } } }).params?.meta?.message_id === "project-0001") as { params: { content: string; meta: Record<string, string> } } | undefined,
+    "project channel event",
+  );
+  expect(event.params.meta).toEqual({ scope: "project", message_id: "project-0001" });
+  expect(event.params.content).toBe("Question about the project: which direction is strongest?");
+  const reply = await call("tools/call", { name: "canvas_reply", arguments: { text: "Answering.", message_id: "project-0001" } });
+  expect(reply.result?.isError).toBeUndefined();
+  const state = await (await fetch(`${base}api/chat`, { headers: { "x-design-studio-token": token } })).json();
+  expect(state.messages.find((m: { id: string }) => m.id === "project-0001")).toMatchObject({ from: "user", context: { scope: "project" } });
+  expect(state.messages.find((m: { id: string }) => m.id === "message-0001")).toMatchObject({ context: { target: "home", draft: "hero", version: 1 } });
+});
+
+test("a retry through the canvas with the same id is acknowledged but shown and delivered once", async () => {
+  const body = { id: "retry-0001", text: "Please fork design draft home/hero (v1) into a new variant.", context: { target: "home", draft: "hero", version: 1 } };
+  const answers = await Promise.all([post(body), post(body)]);
+  expect(await Promise.all(answers.map((r) => r.json()))).toEqual([{ ok: true, transport: "channel" }, { ok: true, transport: "channel" }]);
+  await Bun.sleep(300);
+  expect(lines.filter((line) => (line as { params?: { meta?: { message_id?: string } } }).params?.meta?.message_id === "retry-0001")).toHaveLength(1);
+  const state = await (await fetch(`${base}api/chat`, { headers: { "x-design-studio-token": token } })).json();
+  expect(state.messages.filter((m: { id: string }) => m.id === "retry-0001")).toHaveLength(1);
+  expect((await post({ ...body, text: "different" })).status).toBe(502);
+});
+
 test("prompts without the page's origin, token or JSON body are refused before reaching the session", async () => {
   const before = lines.length;
   const prompt = { id: "message-0002", text: "injected", context: { target: "home", draft: "hero", version: 1 } };
@@ -131,12 +158,17 @@ test("prompts without the page's origin, token or JSON body are refused before r
   expect((await post(prompt, { "content-type": "text/plain" })).status).toBe(415);
   expect((await fetch(`${base}api/prompt`)).status).toBe(405);
   expect((await post({ ...prompt, text: "" })).status).toBe(400);
+  expect((await post({ ...prompt, context: { scope: "project", target: "home" } })).status).toBe(400);
+  expect((await post({ ...prompt, context: { scope: "project" } }, { "x-design-studio-token": "wrong" })).status).toBe(403);
   await Bun.sleep(200);
   expect(lines.slice(before).filter((line) => (line as { method?: string }).method === "notifications/claude/channel")).toEqual([]);
 });
 
 test("a canvas started with --no-channel, as DSH does, never relays a Claude Code session in the same project", async () => {
-  const other = Bun.spawn(["bun", CLI, "canvas", "--port", "0", "--no-channel"], { cwd: project, env, stdout: "pipe", stderr: "pipe" });
+  // DSH supplies a private key to its child; a standalone --no-channel launch does not.
+  const other = Bun.spawn(["bun", CLI, "canvas", "--port", "0", "--no-channel"], {
+    cwd: project, env: { ...env, DESIGN_STUDIO_CANVAS_KEY: "a".repeat(48) }, stdout: "pipe", stderr: "pipe",
+  });
   try {
     const reader = other.stdout.getReader();
     let output = "";

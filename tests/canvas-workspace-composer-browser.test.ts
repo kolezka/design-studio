@@ -1,0 +1,166 @@
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const cli = join(import.meta.dir, "..", "bin", "design-studio");
+const browser = Bun.which("agent-browser");
+const chrome = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", Bun.which("google-chrome"), Bun.which("chromium")].some((path) => path && existsSync(path));
+const browserTest = test.skipIf(!browser || !chrome);
+const session = `workspace-composer-${process.pid}`;
+let root = "";
+let server: ReturnType<typeof Bun.spawn> | undefined;
+
+afterEach(async () => {
+  if (browser) Bun.spawnSync([browser, "--session", session, "close"], { stdout: "ignore", stderr: "ignore" });
+  if (server) {
+    server.kill();
+    await server.exited;
+    server = undefined;
+  }
+  if (root) rmSync(root, { recursive: true, force: true });
+});
+
+async function run(...args: string[]) {
+  const process = Bun.spawn([browser!, "--session", session, ...args], { stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(process.stdout).text(), new Response(process.stderr).text(), process.exited]);
+  if (code !== 0) throw new Error(`agent-browser ${args[0]} (exit ${code}): ${err} ${out}`);
+  return out.trim();
+}
+
+async function evaluate(js: string) {
+  return JSON.parse(await run("eval", "--json", js)).data.result;
+}
+
+async function until(js: string) {
+  await run("wait", "--fn", js);
+}
+
+function draft(target: string, version: number) {
+  const dir = join(root, "project", ".design", "drafts", target, "alpha");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "meta.json"), JSON.stringify({ variant: "alpha" }));
+  writeFileSync(join(dir, `v${version}.html`), `<!doctype html><h1>${target} v${version}</h1>`);
+}
+
+async function start(history = false) {
+  root = mkdtempSync(join(tmpdir(), "workspace-composer-"));
+  draft("home", 1);
+  draft("settings", 1);
+  server = Bun.spawn(["bun", cli, "canvas", "--port", "0"], {
+    cwd: join(root, "project"), stdout: "pipe", stderr: "pipe", env: { ...process.env, DESIGN_STUDIO_STATE_DIR: join(root, "state") },
+  });
+  const reader = server.stdout.getReader();
+  let out = "";
+  let address: RegExpMatchArray | null;
+  while (!(address = out.match(/http:\/\/127\.0\.0\.1:\d+\/\?key=[0-9a-f]+/))) {
+    const next = await reader.read();
+    if (next.done) throw new Error(`canvas exited: ${await new Response(server.stderr).text()}`);
+    out += new TextDecoder().decode(next.value);
+  }
+  await run("open", address[0] + (history ? "&view=history&static=1" : ""));
+  if (history) await until(`!!document.querySelector('[data-node="home/alpha/v1"] button')`);
+  else {
+    await shown("home", 1);
+    expect(await evaluate(`document.querySelector('#workspaceError').hidden`)).toBe(true);
+    await click("#chatToggle");
+  }
+}
+
+const current = `document.querySelector('#primaryBox iframe:not(.staged)')`;
+const composer = `({ description: document.querySelector('#description').value, request: document.querySelector('#request').value })`;
+async function shown(target: string, version: number) {
+  await until(`${current}?.getAttribute('src')?.includes('/${target}/alpha/v${version}.html?') && document.querySelector('#chatDraft').textContent.endsWith('v${version}')`);
+}
+
+async function click(selector: string) {
+  await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+}
+
+async function type(text: string) {
+  await run("fill", "#description", text);
+}
+
+browserTest("a same-view live advance moves unsent text to the shown revision; navigation keeps drafts separate", async () => {
+  await start();
+  await type("Keep the header simple");
+  expect(await evaluate(composer)).toMatchObject({ description: "Keep the header simple", request: expect.stringContaining("home/alpha (v1)") });
+
+  draft("home", 2);
+  await shown("home", 2);
+  expect(await evaluate(composer)).toMatchObject({ description: "Keep the header simple", request: expect.stringContaining("home/alpha (v2)") });
+
+  await click('#revisionList [data-version="1"]');
+  await shown("home", 1);
+  expect((await evaluate(composer)).description).toBe("");
+  await type("A note for the older revision");
+  await click("#backToLatest");
+  await shown("home", 2);
+  expect((await evaluate(composer)).description).toBe("Keep the header simple");
+
+  await click('#viewTabs a:nth-child(2)');
+  await shown("settings", 1);
+  expect((await evaluate(composer)).description).toBe("");
+  await type("The settings note");
+  await click('#viewTabs a:nth-child(1)');
+  await shown("home", 2);
+  expect((await evaluate(composer)).description).toBe("Keep the header simple");
+  await click('#revisionList [data-version="1"]');
+  await shown("home", 1);
+  expect((await evaluate(composer)).description).toBe("A note for the older revision");
+}, 30_000);
+
+browserTest("a fork draft survives a live advance and Retry uses the captured revision and intent", async () => {
+  await start();
+  // Intercept only prompt POSTs; keep the real app, live updates and preview commits.
+  await evaluate(`(() => {
+    const fetch = window.fetch;
+    window.promptCalls = [];
+    window.fetch = (path, init) => path === 'api/prompt' && init?.method === 'POST'
+      ? new Promise((resolve) => promptCalls.push({ request: JSON.parse(init.body), resolve }))
+      : fetch(path, init);
+    window.settlePrompt = (index, ok) => promptCalls[index].resolve(Response.json(
+      ok ? {ok: true, transport: 'dsh'} : {ok: false, error: 'Test delivery failure'}, {status: ok ? 200 : 503}));
+  })()`);
+  await click("#forkVariant");
+  await type("Make a quieter fork");
+  expect(await evaluate(composer)).toMatchObject({ description: "Make a quieter fork", request: expect.stringContaining("fork design draft home/alpha (v1)") });
+
+  draft("home", 2);
+  await shown("home", 2);
+  expect(await evaluate(composer)).toMatchObject({ description: "Make a quieter fork", request: expect.stringContaining("fork design draft home/alpha (v2)") });
+
+  await click("#send");
+  await until(`window.promptCalls.length === 1`);
+  const sent = await evaluate(`promptCalls[0].request`);
+  expect(sent).toMatchObject({ context: { target: "home", draft: "alpha", version: 2 }, text: expect.stringContaining("New direction: Make a quieter fork") });
+  await type("A follow-up while sending");
+  draft("home", 3);
+  await shown("home", 3);
+  expect(await evaluate(composer)).toMatchObject({ description: "A follow-up while sending", request: expect.stringContaining("fork design draft home/alpha (v3)") });
+  expect(await evaluate(`document.querySelector('#send').disabled`)).toBe(true);
+  await evaluate(`settlePrompt(0, false)`);
+  await until(`document.querySelector('.chat-message')?.dataset.delivery === 'failed'`);
+  await click(".chat-retry");
+  await until(`window.promptCalls.length === 2`);
+  expect(await evaluate(`promptCalls[1].request`)).toEqual(sent);
+  await evaluate(`settlePrompt(1, true)`);
+  await until(`document.querySelector('.chat-message')?.dataset.delivery === 'sent'`);
+  expect(await evaluate(composer)).toMatchObject({ description: "A follow-up while sending", request: expect.stringContaining("fork design draft home/alpha (v3)") });
+
+  await click("#cancelIntent");
+  expect((await evaluate(composer)).description).toBe("");
+  await click("#forkVariant");
+  expect((await evaluate(composer)).description).toBe("");
+}, 30_000);
+
+browserTest("legacy history resets text when the active node changes", async () => {
+  await start(true);
+  await click('[data-node="home/alpha/v1"] button');
+  await type("An old history draft");
+  expect((await evaluate(composer)).description).toBe("An old history draft");
+  await click('[data-node="settings/alpha/v1"] button');
+  expect((await evaluate(composer)).description).toBe("");
+  await click('[data-node="home/alpha/v1"] button');
+  expect((await evaluate(composer)).description).toBe("");
+}, 30_000);

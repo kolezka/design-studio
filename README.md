@@ -4,14 +4,14 @@ See your UI redesigned before anyone touches the code. Ask Claude Code for new d
 
 No separate design tool and no design credits. The drafts are drawn by the model you already use, and the drafts and the canvas stay in your project.
 
-![The proposal graph: a baseline, two directions and a follow-up draft, each connected to the draft it came from](docs/images/canvas.png)
+The editor follows the active design. The variants board compares directions. The optional history graph shows where each revision came from.
 
 ## What you get
 
 - **Today's screen as a baseline.** Claude rebuilds the current screen with sample data, so every idea is compared with what you have now.
 - **Two or three real directions.** They differ in layout, navigation or density, and they use your labels, your data and every state it can be in.
 - **Drafts that were checked.** Claude renders each one in light and dark mode and fixes what looks wrong before you see it.
-- **One place to compare.** Every draft and every version on one canvas, in light and dark, at desktop, tablet and phone size.
+- **One place to refine and compare.** Work on one design at a readable size, then open the variants board to compare directions. Switch theme or preview size without leaving your work.
 
 Your product code changes only when you say "implement it".
 
@@ -43,11 +43,11 @@ It works for new screens too: "design an onboarding screen in the same style as 
 
 ## Review on the canvas
 
-Each draft is a card with a live preview. Lines show which idea grew out of which, and each card keeps every version one click away.
+The studio opens your last unfinished variant in the editor, or the variants board if everything is done. Mark a variant done when you are happy with it. Finishing an AI response does not mark the design done or change your screen.
 
-Keep the canvas open while Claude works: new versions appear as they are being written, and the theme and size switch without reloading anything.
+Refine a view to see its next revision in the same editor. Use history to inspect an earlier revision or start a new variant to explore a different direction without changing the original.
 
-To ask for a change to one part of a draft, right-click that element. A chat dock opens with the element attached, and your message goes straight into the session (in Claude Code through a [Monitor on the canvas inbox](docs/guide.md#talking-to-the-session-from-the-canvas), no start-up flag needed). Without one, the dock gives you the request to paste into the chat.
+Open **Chat** to talk about the project without selecting anything, or attach an element to narrow the request. The panel sends your message to the session (in Claude Code through a [Monitor on the canvas inbox](docs/guide.md#talking-to-the-session-from-the-canvas), no start-up flag needed). Without a connected session, copy the request instead.
 
 For a quick overview, Claude can also lay all drafts out on one image:
 
@@ -55,7 +55,7 @@ For a quick overview, Claude can also lay all drafts out on one image:
 
 ## Good to know
 
-- Everything is saved in `.design/` in your project. Commit it to keep the design history, or add it to `.gitignore`.
+- Design files are saved in `.design/` in your project. Commit it to keep the design history, or add it to `.gitignore`. Completion marks are local to the machine running the canvas, outside the project; recent visits are remembered in your browser.
 - Drafts are HTML. Turning the chosen one into your framework's components is the "implement it" step.
 - Drafts load Tailwind from a CDN, so rendering needs an internet connection.
 - Drafts can run scripts. Only open drafts from sources you trust.

@@ -19,7 +19,7 @@ async function evaluate(js: string) { return JSON.parse(await run("eval", "--jso
 
 test.skipIf(!chrome || !browser)("preview keeps device dimensions and requests do not cross drafts", async () => {
   await run("set", "viewport", "1600", "1000");
-  await run("open", `http://127.0.0.1:${server.port}/?static=1`);
+  await run("open", `http://127.0.0.1:${server.port}/?view=history&static=1`);
   await run("wait", "--text", "first");
   const click = (id: string, index: number) => evaluate(`(document.querySelector('article[data-node="home/${id}/v0"]').querySelectorAll('button')[${index}].click(), true)`);
   await click("first", 0);
@@ -44,7 +44,7 @@ test.skipIf(!chrome || !browser)("preview keeps device dimensions and requests d
 test.skipIf(!chrome || !browser)("full preview keeps selection editor separate at desktop and phone widths", async () => {
   for (const [width, height, frameWidth, frameHeight] of [[1600, 1000, 1440, 900], [390, 844, 390, 844]]) {
     await run("set", "viewport", String(width), String(height));
-    await run("open", `http://127.0.0.1:${server.port}/?static=1&w=${frameWidth}&h=${frameHeight}`);
+    await run("open", `http://127.0.0.1:${server.port}/?view=history&static=1&w=${frameWidth}&h=${frameHeight}`);
     await run("wait", "--text", "first");
     await evaluate("(document.querySelector('article .node-footer button:nth-of-type(2)').click(), true)");
     await run("wait", "--load", "networkidle");

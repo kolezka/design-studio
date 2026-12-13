@@ -1,5 +1,5 @@
 // Reads `.design/drafts/<target>/<draft>/v<N>.html` into draft summaries.
-import { readdirSync } from "node:fs";
+import { lstatSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type DraftMeta, type DraftSummary, isDraftName, type TargetDrafts, versionOfFile } from "../shared/drafts";
 import { isRecord } from "../shared/guards";
@@ -44,12 +44,16 @@ function readDraft(target: string, id: string, dir: string, symlinks: Symlinks):
   if (!files) return null;
   const versions: number[] = [];
   const versionHashes: Record<string, string> = {};
+  const times: FileTimes[] = [];
   for (const file of files) {
     const version = versionOfFile(file);
     if (version === null) continue;
     try {
-      versionHashes[String(version)] = fileFingerprint(join(dir, file), symlinks);
+      const hash = fileFingerprint(join(dir, file), symlinks);
+      const stat = (symlinks === "follow" ? statSync : lstatSync)(join(dir, file));
+      versionHashes[String(version)] = hash;
       versions.push(version);
+      times.push(stat);
     } catch (error) {
       console.error(`Cannot inspect version ${join(dir, file)}:`, error);
     }
@@ -57,7 +61,22 @@ function readDraft(target: string, id: string, dir: string, symlinks: Symlinks):
   if (!versions.length) return null;
   versions.sort((a, b) => a - b);
   const { meta, error } = readMeta(dir, symlinks);
-  return { target, id, meta, metaError: error, versions, versionHashes };
+  return { target, id, meta, metaError: error, versions, versionHashes, createdAt: earliestCreation(times) };
+}
+
+type FileTimes = { birthtimeMs: number; mtimeMs: number };
+
+/**
+ * The earliest creation time in whole milliseconds. Where the file system records no birth
+ * time it reports zero, and the modification time stands in for it.
+ */
+export function earliestCreation(times: readonly FileTimes[]): number | null {
+  let earliest = Infinity;
+  for (const { birthtimeMs, mtimeMs } of times) {
+    const created = Number.isFinite(birthtimeMs) && birthtimeMs > 0 ? birthtimeMs : mtimeMs;
+    if (Number.isFinite(created) && created > 0) earliest = Math.min(earliest, created);
+  }
+  return earliest === Infinity ? null : Math.floor(earliest);
 }
 
 /** Entries of a target or draft folder in name order, or null when it is not a real folder. */

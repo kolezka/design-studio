@@ -4,7 +4,7 @@ import type { WritingDraft } from "../shared/activity";
 import type { CanvasBootstrap, Theme } from "../shared/bootstrap";
 import type { ChatMessage } from "../shared/chat";
 import { type PreviewSize, titleOf } from "./card";
-import { byId, onClick } from "./dom";
+import { announce, byId, onClick } from "./dom";
 import { FullPreview } from "./full-preview";
 import { GraphView } from "./graph-view";
 import { buildGraph } from "./graph/build";
@@ -16,9 +16,13 @@ import { Header } from "./header";
 import { Inspector } from "./inspector";
 import { followDrafts } from "./live-updates";
 import { Previews, selectAtPagePoint, setSelectMode } from "./previews";
-import { readDraftMessage, requestText, type Selection } from "./request";
+import { readDraftMessage, type Selection } from "./request";
 import { Session } from "./session";
 import { Viewport } from "./viewport";
+import { buildPrompt, type Captured, type Intent } from "./workspace/actions";
+import { chooseEntry, groupVariants, readCreatedAt, type VariantEntry } from "./workspace/model";
+import { WorkspaceStore } from "./workspace/store";
+import { WorkspaceView } from "./workspace/view";
 
 /** Origin of a document in a sandboxed frame without `allow-same-origin`. */
 const SANDBOXED_ORIGIN = "null";
@@ -44,6 +48,13 @@ export class CanvasApp {
   private selection: Selection | null = null;
   /** The preview in which clicks select elements instead of reaching the draft. */
   private selectingIn: HTMLIFrameElement | null = null;
+  /** `?view=history` keeps the lineage graph; otherwise the variant workspace. */
+  private readonly history = new URLSearchParams(location.search).get("view") === "history";
+  private variants: VariantEntry[] = [];
+  /** The action the next chat message asks for, until it is sent or cancelled. */
+  private intent: Intent = null;
+  /** Version and file the current selection was made in. */
+  private selectionSource = "";
 
   private readonly header: Header;
   private readonly previews: Previews;
@@ -54,8 +65,15 @@ export class CanvasApp {
   private readonly inspector = new Inspector({
     onDescribe: () => this.showRequest(),
     onClose: () => this.closeInspector(),
-    onSend: (description, id) => this.sendPrompt(description, id),
+    onSend: (description, id, captured) => this.sendPrompt(description, id, captured as Captured),
+    onDelivered: ({ intent }) => {
+      if (intent !== null && this.intent === intent) this.setIntent(null);
+    },
+    // The same builder as Send, so the copied text is exactly what would be sent.
+    compose: (description, captured) => buildPrompt(captured as Captured, description)?.text ?? "",
   });
+  private readonly store: WorkspaceStore;
+  private readonly workspace: WorkspaceView;
 
   constructor(private readonly bootstrap: CanvasBootstrap) {
     this.targets = bootstrap.targets;
@@ -89,9 +107,49 @@ export class CanvasApp {
       onClosed: () => this.leaveFullPreview(),
     });
     this.keepSelectingAcrossLoads(this.fullPreview.frame);
+    this.store = new WorkspaceStore(bootstrap.promptToken, bootstrap.root);
+    this.workspace = new WorkspaceView(preview, {
+      createFrame: () => {
+        const frame = this.previews.create();
+        frame.loading = "eager";
+        this.keepSelectingAcrossLoads(frame);
+        return frame;
+      },
+      load: (frame, node) => this.previews.load(frame, node),
+      onSwap: (from, to) => {
+        if (this.selectingIn !== from) return;
+        this.selectingIn = to;
+        setSelectMode(to, true);
+      },
+      onShownChange: (advance) => this.shownChanged(advance),
+      onIntent: (intent, prefill) => this.startIntent(intent, prefill),
+      onToggleChat: () => (byId("inspector").hidden ? this.openChat() : this.closeInspector()),
+      onSelectElement: (node, frame) => this.toggleWorkspaceSelecting(node, frame),
+      onDone: (key, done) => void this.setDone(key, done),
+      onViewed: (key) => this.store.rememberViewed(key),
+      onPreviewFailed: (message) => announce(message),
+    });
   }
 
   start(): void {
+    if (this.history) {
+      const params = new URLSearchParams(location.search);
+      params.delete("view");
+      byId<HTMLAnchorElement>("workspaceLink").href = `?${params}`;
+    } else {
+      document.querySelector<HTMLElement>(".layout")!.hidden = true;
+      this.workspace.root.hidden = false;
+      this.inspector.moveInto(this.workspace.root);
+      this.workspace.root.append(byId("status"));
+      const params = new URLSearchParams(location.search);
+      params.set("view", "history");
+      byId<HTMLAnchorElement>("historyLink").href = `?${params}`;
+      onClick("cancelIntent", () => {
+        this.setIntent(null);
+        announce("Action cancelled and draft discarded");
+      });
+      void this.enterWorkspace();
+    }
     this.refresh();
     onClick("fit", () => this.fit());
     onClick("fitTop", () => this.fit());
@@ -124,6 +182,13 @@ export class CanvasApp {
     const previouslyPending = this.pendingKeys;
     this.pendingKeys = merged.pending;
     const nodes = buildGraph(merged.targets);
+    if (!this.history) {
+      this.nodes = nodes;
+      this.variants = groupVariants(nodes, readCreatedAt(merged.targets));
+      this.workspace.update(this.variants, merged.pending, this.writing);
+      this.shownChanged();
+      return;
+    }
     const changes = compareGraphs(this.nodes, nodes);
     // A selector picked in the old content may not match the new one.
     if (this.editedKey !== null && changes.stalePreviews.has(this.editedKey) && !previouslyPending.has(this.editedKey)) this.selection = null;
@@ -163,6 +228,7 @@ export class CanvasApp {
     for (const item of this.writing) if (!still.has(keyOf(item))) this.lingering.set(keyOf(item), { item, ended: now });
     for (const key of still) this.lingering.delete(key);
     this.writing = writing;
+    this.inspector.setActivity(writing);
     this.refresh();
     if (this.lingering.size) setTimeout(() => this.refresh(), LINGER_MS + 50);
   }
@@ -209,10 +275,11 @@ export class CanvasApp {
   // ---- theme and size, changed in place
 
   private setTheme(theme: Theme): void {
-    this.previews.setTheme(theme, [...this.graph.frames(), this.fullPreview.frame]);
+    this.previews.setTheme(theme, [...this.graph.frames(), ...this.workspace.frames(), this.fullPreview.frame]);
   }
 
   private setSize(size: PreviewSize): void {
+    this.workspace.setPreviewSize(size);
     this.graph.setPreviewSize(size);
     this.fullPreview.setSize(size);
   }
@@ -220,31 +287,117 @@ export class CanvasApp {
   // ---- the request and the chat
 
   private edit(node: VersionNode): void {
-    if (this.editedKey !== node.key) this.inspector.forgetDescription();
+    // History keeps a single composer; the workspace retains drafts per revision.
+    if (this.history && this.editedKey !== node.key) this.inspector.forgetDescription();
     this.editedKey = node.key;
   }
 
-  private showRequest(): void {
-    this.inspector.show(this.nodeAt(this.editedKey), this.selection);
+  private showRequest(advance = false): void {
+    if (this.history) {
+      this.inspector.show(this.nodeAt(this.editedKey), this.selection);
+      return;
+    }
+    // A new variant is about the project, whatever is open in the editor.
+    const node = this.intent?.kind === "new-variant" ? undefined : this.workspace.shownNode();
+    this.inspector.show(node, node ? this.selection : null, this.intent, advance);
+    const chip = byId("chatIntent");
+    chip.hidden = this.intent === null;
+    byId("chatIntentText").textContent = intentLabel(this.intent, node);
   }
 
   private closeInspector(): void {
     this.stopSelecting();
     this.inspector.close();
+    byId("chatToggle").setAttribute("aria-expanded", "false");
+    this.workspace.setSelecting(false);
     if (this.fullPreview.isOpen) this.fullPreview.showSelecting(false);
   }
 
-  private async sendPrompt(description: string, id: string): Promise<string | null> {
-    const node = this.nodeAt(this.editedKey);
-    if (!node) return "Pick a draft first.";
-    const result = await this.session.send({
-      id,
-      text: requestText(node, this.selection, description),
-      context: { target: node.target, draft: node.id, version: node.version },
-    });
+  private openChat(): void {
+    this.inspector.open();
+    byId("chatToggle").setAttribute("aria-expanded", "true");
+  }
+
+  /** Builds the prompt from what was captured at Send, so a retry repeats the same action. */
+  private async sendPrompt(description: string, id: string, captured: Captured): Promise<string | null> {
+    const prompt = buildPrompt(captured, description);
+    if (!prompt) return "Open a view of the variant first.";
+    const result = await this.session.send({ id, ...prompt });
     if (!result.ok) return result.error;
     this.inspector.setTransport(result.transport);
     return null;
+  }
+
+  // ---- the workspace
+
+  private async enterWorkspace(): Promise<void> {
+    let done = new Set<string>();
+    try {
+      done = (await this.store.load()).done;
+      this.workspace.setDone(done, true);
+    } catch (error) {
+      // Unknown done state: open as if nothing were done, and say so instead of guessing.
+      this.workspace.setDone(done, false, `${(error as Error).message}. Done and Resume are unavailable.`);
+    }
+    // A variant that is only an activity placeholder is not work to open yet.
+    this.workspace.enter(chooseEntry(this.workspace.usableVariants(), done, this.store.lastViewed()));
+  }
+
+  private async setDone(key: string, done: boolean): Promise<void> {
+    try {
+      this.workspace.setDone((await this.store.setDone(key, done)).done, true);
+      announce(done ? "Marked done" : "Resumed");
+    } catch (error) {
+      announce((error as Error).message);
+    }
+  }
+
+  private startIntent(intent: Intent, prefill: string): void {
+    this.setIntent(intent);
+    this.openChat();
+    const description = byId<HTMLTextAreaElement>("description");
+    description.value = prefill;
+    description.dispatchEvent(new Event("input"));
+    this.inspector.focusDescription();
+  }
+
+  private setIntent(intent: Intent): void {
+    this.replaceIntent(intent);
+    this.showRequest();
+  }
+
+  private replaceIntent(intent: Intent): void {
+    if (this.intent && this.intent !== intent) this.inspector.discardIntent(this.intent);
+    this.intent = intent;
+  }
+
+  /** The revision or screen changed: a selection made in other content no longer applies. */
+  private shownChanged(advance = false): void {
+    const node = this.workspace.shownNode();
+    const source = node ? `${node.key}#${String(node.versionHashes[String(node.version)] ?? "")}` : "";
+    if (source !== this.selectionSource) {
+      this.selection = null;
+      this.selectionSource = source;
+      if (this.intent?.kind === "restore") this.replaceIntent(null);
+    }
+    if (this.selectingIn && this.selectingIn !== this.workspace.primaryFrame && this.selectingIn !== this.fullPreview.frame) {
+      this.stopSelecting();
+      this.workspace.setSelecting(false);
+    }
+    this.showRequest(advance);
+  }
+
+  private toggleWorkspaceSelecting(node: VersionNode, frame: HTMLIFrameElement): void {
+    if (this.selectingIn === frame) {
+      this.stopSelecting();
+      this.workspace.setSelecting(false);
+      return;
+    }
+    this.stopSelecting();
+    this.selectingIn = frame;
+    this.selectionSource = `${node.key}#${String(node.versionHashes[String(node.version)] ?? "")}`;
+    setSelectMode(frame, true);
+    this.workspace.setSelecting(true);
   }
 
   private receiveChat(message: ChatMessage): void {
@@ -329,6 +482,10 @@ export class CanvasApp {
 
   private receive(event: MessageEvent): void {
     if (event.origin !== SANDBOXED_ORIGIN || !event.source) return;
+    if (!this.history) {
+      this.receiveInWorkspace(event.source, event.data);
+      return;
+    }
     const stagedKey = this.graph.stagedKeyOf(event.source);
     if (stagedKey !== undefined) {
       this.receiveFromStaged(stagedKey, event.data);
@@ -355,6 +512,32 @@ export class CanvasApp {
       return;
     }
     this.inspector.open();
+    this.selection = message.selection;
+    this.showRequest();
+  }
+
+  private receiveInWorkspace(source: MessageEventSource, data: unknown): void {
+    const staged = this.workspace.stagedFrom(source);
+    if (staged) {
+      if (readDraftMessage(data, staged.dataset.nonce)?.kind !== "ready") return;
+      staged.dataset.ready = staged.dataset.nonce;
+      this.previews.applyTheme(staged);
+      this.workspace.commit(staged);
+      return;
+    }
+    const sender = this.workspace.previewBehind(source);
+    if (!sender) return;
+    const { frame } = sender;
+    const message = readDraftMessage(data, frame.dataset.nonce);
+    if (!message) return;
+    if (message.kind === "ready") {
+      frame.dataset.ready = frame.dataset.nonce;
+      this.previews.applyTheme(frame);
+      if (frame === this.selectingIn) setSelectMode(frame, true);
+      return;
+    }
+    // Only the editor's preview takes part in the request; selecting does not open the chat.
+    if (frame !== this.workspace.primaryFrame || (frame !== this.selectingIn && !message.fromContextMenu)) return;
     this.selection = message.selection;
     this.showRequest();
   }
@@ -397,6 +580,13 @@ export class CanvasApp {
 
 function keyOf(item: WritingDraft): string {
   return versionKey(item.target, item.draft, item.version);
+}
+
+function intentLabel(intent: Intent, node: VersionNode | undefined): string {
+  if (intent?.kind === "new-variant") return intent.first ? "First variant" : "New variant";
+  if (intent?.kind === "fork") return node ? `Fork v${node.version} into a new variant` : "Fork";
+  if (intent?.kind === "restore") return `Restore v${intent.version} as the next revision`;
+  return "";
 }
 
 function fullTitle(node: VersionNode): string {
