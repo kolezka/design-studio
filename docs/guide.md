@@ -16,16 +16,16 @@ Feedback on a draft adds `v2.html` next to `v1.html`. A new alternative gets its
 
 ## The canvas
 
-The canvas is a proposal graph. Each draft is a card with a live preview, its status (baseline, candidate, selected or rejected) and a line to the draft it came from. Its direction and style notes appear when the draft has them. Baselines sit on the left, directions next to them, follow-ups further right.
+The editor opens unfinished work. When several variants are unfinished, the last viewed one takes priority, then the newest. If all are done, the studio opens the variants board. An empty board offers to start the first variant.
 
-- Drag the background to pan, zoom with the controls at the bottom, and use Fit canvas to see everything.
-- Each card has a version picker.
-- Light and dark themes and desktop, tablet and phone sizes are switched at the top. The switch happens in place: previews restyle and resize without reloading, and pan and zoom stay where they were.
-- While Claude writes a draft, you watch it happen. A new version appears at once as a placeholder card, in its place in the graph, and turns into its preview when the file is written. A version being edited gets a pulsing outline. A rewritten preview swaps in only once it has rendered, so there is no blank flash.
+- Refine the open view to keep working in place. A revision belongs in that view's history, not on a separate board card. Start a new variant when you want a second direction.
+- Mark a variant done or resume it explicitly. This changes what opens next time, not what you are looking at now. Completion is separate from a draft's baseline, candidate, selected or rejected status.
+- Use history to inspect revisions. The lineage graph remains available to trace how drafts relate.
+- Switch light and dark themes and desktop, tablet and phone preview sizes in the toolbar.
 
 ## Talking to the session from the canvas
 
-Right-click an element in a preview, or use Select element on a card and click one. A chat dock opens at the bottom with the draft and the element attached. Type what you want and press Enter (Shift+Enter adds a line). The message goes straight into the running session; you do not reload anything or switch windows. Drag a box to attach several elements. In Full preview, selection starts on; choose Interact with preview to use the draft's own controls. In selection mode, arrow keys move through the page and Enter or Space selects.
+Open **Chat** in the toolbar at any time. On the board, ask a project question without choosing a draft. In the editor, the context chip names the view or element attached to your message. Type your request and press Enter (Shift+Enter adds a line). Sending a request and the agent writing a revision are separate events: the activity indicator reports the latter.
 
 How the message reaches the session:
 
@@ -36,6 +36,8 @@ How the message reaches the session:
 Without a reachable session the dock says so, and Copy as text instead gives you the request to paste into the chat by hand.
 
 Selection is best effort. It may not work with nested frames or strict content policies.
+
+The server stores completion marks separately for each design root in its private application-state folder (`DESIGN_STUDIO_STATE_DIR` overrides the default). They survive a restart but do not travel with a copy of `.design/`. The browser remembers which variants you visited.
 
 The canvas listens on `127.0.0.1` only and never writes to `.design/`. The address it prints ends in `?key=...`: only a page opened with that key can send prompts or see the chat, because any local process can load the canvas itself. A prompt must also come from the same origin as a JSON body. Behind DSH the key is not used; the DSH login and an origin check guard the chat instead. Draft previews run in a sandbox, but it is not a full network isolation boundary, so only open drafts you trust.
 

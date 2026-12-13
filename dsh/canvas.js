@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, watchFile, unwatchFile } from 'node:fs'
 import { request } from 'node:http'
 import { join } from 'node:path'
@@ -16,6 +16,13 @@ const IDLE_MS = 5 * 60_000
 const MAX_PROMPT = 8000
 const MAX_BODY = 64 * 1024
 const DRAFT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/
+const WORKSPACE_PATH = '/api/workspace'
+/** Accepted prompt ids remembered across all sessions, oldest dropped first. */
+const ACCEPTED = 1000
+// Keyed by session and prompt id: a retry after a lost response is acknowledged, not steered again.
+const accepted = new Map()
+/** Must match ADAPTER_KEY_ENV in src/cli/canvas.ts. */
+const ADAPTER_KEY_ENV = 'DESIGN_STUDIO_CANVAS_KEY'
 
 /**
  * Serves each session's design canvas under the DSH origin, behind the DSH login.
@@ -54,7 +61,11 @@ async function respond(ctx, canvases, agents, req, res) {
   const url = new URL(String(req.url), 'http://localhost')
   const match = /^\/design-studio\/([^/]+)(\/.*)$/.exec(url.pathname)
   if (match !== null && match[2] === '/api/prompt') return prompt(ctx, agents, sessionIdFrom(match[1]), req, res)
-  if (req.method !== 'GET' && req.method !== 'HEAD') return end(res, 405, 'method not allowed', { allow: 'GET, HEAD' })
+  const workspace = match !== null && match[2] === WORKSPACE_PATH
+  if (workspace) {
+    const refusal = workspaceRefusal(req)
+    if (refusal !== undefined) return end(res, ...refusal)
+  } else if (req.method !== 'GET' && req.method !== 'HEAD') return end(res, 405, 'method not allowed', { allow: 'GET, HEAD' })
   if (match === null) return end(res, 404, 'not found')
   const session = ctx.sessions.get(sessionIdFrom(match[1]))
   if (session === undefined) return end(res, 404, 'unknown session')
@@ -82,13 +93,20 @@ async function respond(ctx, canvases, agents, req, res) {
     return end(res, 200, emptyPage(root), { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
   }
 
+  let body
+  if (workspace && req.method === 'POST') {
+    body = await readBody(req, MAX_BODY)
+    if (body === null) return end(res, 413, 'request too large')
+  }
   let canvas
   try {
     canvas = await canvases.use(root)
   } catch (error) {
     return end(res, 502, `The design canvas did not start: ${error.message}`)
   }
-  forward(canvas, path + url.search, req, res)
+  // Only the workspace route carries the canvas key, which the adapter alone holds; a browser-sent token is never passed on.
+  if (workspace) forward(canvas, path + url.search, req, res, { key: canvas.key, body })
+  else forward(canvas, path + url.search, req, res)
   if (path === '/events') {
     const changed = () => {
       let current
@@ -119,23 +137,50 @@ async function prompt(ctx, agents, id, req, res) {
   } catch {
     return json(res, 400, { ok: false, error: 'Invalid prompt.' })
   }
-  const text = readPromptText(value)
-  if (text === null) return json(res, 400, { ok: false, error: 'Invalid prompt.' })
+  const read = readPrompt(value)
+  if (read === null) return json(res, 400, { ok: false, error: 'Invalid prompt.' })
+  // From here to the steer nothing awaits, so a concurrent duplicate sees the record below.
+  const key = `${id}\0${read.id}`
+  const fingerprint = JSON.stringify([read.text, read.context])
+  const seen = accepted.get(key)
+  if (seen !== undefined) {
+    if (seen !== fingerprint) return json(res, 409, { ok: false, error: 'A different prompt already used this id.' })
+    return json(res, 200, { ok: true, transport: 'dsh', duplicate: true })
+  }
   const agent = agents.get(id)
+  // Not recorded: nothing was sent, so a retry with the same id may still go through.
   if (agent === undefined) return json(res, 503, { ok: false, error: 'This session has no running agent.' })
-  agent.steer({ id: randomUUID(), role: 'user', content: [{ type: 'text', text: `Message from the design canvas:\n${text}` }], source: { kind: 'user' } })
+  agent.steer({ id: randomUUID(), role: 'user', content: [{ type: 'text', text: `${steerHeading(read.context)}\n${read.text}` }], source: { kind: 'user' } })
+  accepted.set(key, fingerprint)
+  if (accepted.size > ACCEPTED) accepted.delete(accepted.keys().next().value)
   return json(res, 200, { ok: true, transport: 'dsh' })
 }
 
 /** The same checks as `readPromptRequest` in src/shared/chat.ts, which this plain-JavaScript host cannot import. */
-function readPromptText(value) {
+function readPrompt(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
   if (typeof value.id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(value.id) || typeof value.text !== 'string') return null
   const text = value.text.trim()
   const context = value.context
-  if (!text || text.length > MAX_PROMPT || context === null || typeof context !== 'object') return null
-  if (!DRAFT_NAME.test(String(context.target)) || !DRAFT_NAME.test(String(context.draft)) || !Number.isSafeInteger(context.version) || context.version < 0) return null
-  return text
+  if (!text || text.length > MAX_PROMPT || context === null || typeof context !== 'object' || Array.isArray(context)) return null
+  // Exactly one scope: a project prompt that also names a draft is ambiguous and refused.
+  if ('scope' in context) {
+    if (context.scope !== 'project' || 'target' in context || 'draft' in context || 'version' in context) return null
+    return { id: value.id, text, context: { scope: 'project' } }
+  }
+  if (!isDraftName(context.target) || !isDraftName(context.draft) || !Number.isSafeInteger(context.version) || context.version < 0) return null
+  return { id: value.id, text, context: { target: context.target, draft: context.draft, version: context.version } }
+}
+
+/** Only a string: `String(undefined)` is "undefined", which the name pattern would accept. */
+function isDraftName(value) {
+  return typeof value === 'string' && DRAFT_NAME.test(value)
+}
+
+/** The agent learns the scope from the adapter's own line, not only from text the page wrote. */
+function steerHeading(context) {
+  if (context.scope === 'project') return 'Message from the design canvas (scope: project, no draft open):'
+  return `Message from the design canvas (draft ${context.target}/${context.draft} v${context.version}):`
 }
 
 function originOf(req) {
@@ -173,10 +218,37 @@ function sessionIdFrom(segment) {
   }
 }
 
-function forward(canvas, path, req, res) {
+/**
+ * Who may read or change completion state: the DSH login already passed, and the call must come
+ * from the canvas page on this origin. A POST needs a matching Origin and a JSON body, which a
+ * cross-site form cannot send; a GET is refused when the browser says another site made it.
+ */
+function workspaceRefusal(req) {
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    if (req.headers.origin !== undefined && req.headers.origin !== originOf(req)) return [403, 'forbidden origin']
+    if (req.headers['sec-fetch-site'] === 'cross-site') return [403, 'forbidden origin']
+    return undefined
+  }
+  if (req.method !== 'POST') return [405, 'method not allowed', { allow: 'GET, HEAD, POST' }]
+  if (req.headers.origin === undefined || req.headers.origin !== originOf(req)) return [403, 'forbidden origin']
+  if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return [415, 'expected JSON']
+  return undefined
+}
+
+function forward(canvas, path, req, res, { key, body } = {}) {
   const authority = `127.0.0.1:${canvas.port}`
+  const headers = { host: authority, accept: req.headers.accept ?? '*/*' }
+  if (key !== undefined) {
+    // The canvas checks Origin against its own loopback host, which is what a page served by it would send.
+    headers['x-design-studio-token'] = key
+    headers.origin = `http://${authority}`
+    if (body !== undefined) {
+      headers['content-type'] = 'application/json'
+      headers['content-length'] = Buffer.byteLength(body)
+    }
+  }
   const upstream = request(
-    { host: '127.0.0.1', port: canvas.port, method: req.method, path, headers: { host: authority, accept: req.headers.accept ?? '*/*' } },
+    { host: '127.0.0.1', port: canvas.port, method: req.method, path, headers },
     (reply) => {
       const headers = {}
       for (const name of PASSED_HEADERS) if (reply.headers[name] !== undefined) headers[name] = reply.headers[name]
@@ -191,7 +263,7 @@ function forward(canvas, path, req, res) {
     upstream.destroy()
     canvas.release()
   })
-  upstream.end()
+  upstream.end(body)
 }
 
 function end(res, status, body = '', headers = { 'content-type': 'text/plain; charset=utf-8' }) {
@@ -199,11 +271,59 @@ function end(res, status, body = '', headers = { 'content-type': 'text/plain; ch
   res.end(body)
 }
 
+/**
+ * No drafts in this session's brief yet. The user can ask about the project or ask for the first
+ * variant; both go to the same authenticated `api/prompt` as a project prompt. It never looks
+ * for legacy drafts, and it reloads only once drafts exist and the user is not typing.
+ */
 function emptyPage(root) {
   const where = (root ? join(root, 'drafts') : 'design-studio brief new <slug>').replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`)
-  return `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="5"><title>Design Studio</title>
-<body style="font:14px system-ui;margin:2rem;color:#555;color-scheme:light dark">
-<p>No drafts yet. Ask for a design and they will show up here.</p><p><code>${where}</code></p>`
+  return `<!doctype html><meta charset="utf-8"><title>Design Studio</title>
+<body data-empty-canvas style="font:14px system-ui;margin:2rem;max-width:40rem;color:#555;color-scheme:light dark">
+<p>No drafts yet. Describe the first variant, or ask a question about the project.</p>
+<form id="chat"><label for="message">Message</label><br>
+<textarea id="message" rows="4" style="width:100%;box-sizing:border-box;font:inherit" maxlength="${MAX_PROMPT}"></textarea>
+<p><button id="firstVariant" type="submit" value="new-variant">Create the first variant</button>
+<button id="ask" type="submit" value="question">Ask about the project</button></p>
+<p id="status" role="status" aria-live="polite"></p></form>
+<p><code>${where}</code></p>
+<script>
+const form = document.getElementById('chat'), message = document.getElementById('message'), status = document.getElementById('status')
+let sending = false
+function messageId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+function promptText(newVariant, description) {
+  if (!newVariant) return 'About this design project (no draft open):\\n' + description
+  return ['Please create the first variant of this design project: a new design direction as new drafts, each with "variant" set in meta.json.', 'Do not change existing drafts.', 'Direction: ' + description].join('\\n')
+}
+form.addEventListener('submit', async (event) => {
+  event.preventDefault()
+  const description = message.value.trim()
+  if (!description || sending) return
+  sending = true
+  status.textContent = 'Sending...'
+  try {
+    const response = await fetch('api/prompt', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: messageId(), text: promptText(event.submitter?.value === 'new-variant', description), context: { scope: 'project' } }) })
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok || !result.ok) throw new Error(result.error || 'HTTP ' + response.status)
+    message.value = ''
+    status.textContent = 'Sent to the agent.'
+  } catch (error) {
+    // The text stays in the box for a retry.
+    status.textContent = 'Not sent: ' + error.message
+  } finally {
+    sending = false
+  }
+})
+setInterval(async () => {
+  if (sending || message.value.trim() || document.activeElement === message) return
+  try {
+    const page = await fetch(location.href, { cache: 'no-store' })
+    if (page.ok && !(await page.text()).includes('data-empty-canvas')) location.reload()
+  } catch {}
+}, 5000)
+</script>`
 }
 
 /** One `design-studio canvas` process per `.design` folder, stopped when nobody has it open. */
@@ -220,7 +340,7 @@ class Canvases {
     const port = await entry.port
     clearTimeout(entry.idle)
     entry.clients += 1
-    return { port, release: () => this.#release(entry) }
+    return { port, key: entry.key, release: () => this.#release(entry) }
   }
 
   stopAll() {
@@ -232,11 +352,16 @@ class Canvases {
   }
 
   #start(root) {
-    const child = spawn('bun', [this.#cli, 'canvas', '--dir', root, '--port', '0', '--no-channel'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    // A fresh key per child: it reaches the canvas only through its environment, never a page or a log.
+    const key = randomBytes(24).toString('hex')
+    const child = spawn('bun', [this.#cli, 'canvas', '--dir', root, '--port', '0', '--no-channel'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, [ADAPTER_KEY_ENV]: key },
+    })
     const forget = () => {
       if (this.#running.get(root) === entry) this.#running.delete(root)
     }
-    const entry = { child, clients: 0, idle: undefined, port: undefined, forget }
+    const entry = { child, key, clients: 0, idle: undefined, port: undefined, forget }
     entry.port = new Promise((resolve, reject) => {
       let printed = ''
       let complaint = ''

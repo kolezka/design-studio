@@ -10,10 +10,22 @@ export const MAX_PROMPT = 8000;
 const MAX_REPLY = 8000;
 const MESSAGE_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
-export interface PromptContext {
+/** A prompt about one draft version. Older canvases send only this shape, without `scope`. */
+export interface VersionContext {
   target: string;
   draft: string;
   version: number;
+}
+
+/** A prompt about the whole project, typed with no draft open: it names no draft, on purpose. */
+export interface ProjectContext {
+  scope: "project";
+}
+
+export type PromptContext = VersionContext | ProjectContext;
+
+export function isProjectContext(context: PromptContext): context is ProjectContext {
+  return "scope" in context && context.scope === "project";
 }
 
 /** What the canvas page posts to `api/prompt`. `text` is the whole request, context included. */
@@ -43,7 +55,13 @@ export function isMessageId(value: unknown): value is string {
 }
 
 export function readPromptContext(value: unknown): PromptContext | null {
-  if (!isRecord(value) || !isDraftName(value.target) || !isDraftName(value.draft)) return null;
+  if (!isRecord(value)) return null;
+  // Exactly one scope per prompt: a project prompt that also names a draft is ambiguous, so it is refused.
+  if ("scope" in value) {
+    if (value.scope !== "project" || "target" in value || "draft" in value || "version" in value) return null;
+    return { scope: "project" };
+  }
+  if (!isDraftName(value.target) || !isDraftName(value.draft)) return null;
   if (!Number.isSafeInteger(value.version) || (value.version as number) < 0) return null;
   return { target: value.target, draft: value.draft, version: value.version as number };
 }

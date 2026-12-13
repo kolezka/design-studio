@@ -20,7 +20,7 @@ async function evaluate(js: string) { return JSON.parse(await run("eval", "--jso
 
 test.skipIf(!chrome || !browser)("full preview selects dynamic and shadow elements and allows interaction", async () => {
   await run("set", "viewport", "1600", "1000");
-  await run("open", `http://127.0.0.1:${server.port}/?static=1`);
+  await run("open", `http://127.0.0.1:${server.port}/?view=history&static=1`);
   await run("find", "text", "Full preview", "click");
   await run("wait", "--fn", "document.querySelector('#dialog').open && document.querySelector('#dialogFrame').dataset.ready === document.querySelector('#dialogFrame').dataset.nonce");
   const point = async (y: number) => {
@@ -38,7 +38,9 @@ test.skipIf(!chrome || !browser)("full preview selects dynamic and shadow elemen
   await run("mouse", "down", "right");
   await run("mouse", "up", "right");
   await run("wait", "--text", "Shadow content");
-  expect(await evaluate("document.querySelector('#selection').textContent")).toContain("::shadow");
+  await run("focus", "#inspector summary.chat-selectors-label");
+  await run("press", "Enter");
+  expect(await evaluate("document.querySelector('#inspector .chat-selectors[open] code').innerText")).toContain("::shadow");
   await run("click", "#dialogSelect");
   await point(30);
   await run("mouse", "down");

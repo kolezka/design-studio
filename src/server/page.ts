@@ -5,7 +5,7 @@ import { bundleInlineScript } from "./browser-bundle";
 
 const asset = (name: string) => new URL(`../canvas/${name}`, import.meta.url);
 const template = readFileSync(asset("page.html"), "utf8");
-const styles = readFileSync(asset("page.css"), "utf8");
+const styles = ["page.css", "workspace-chat.css"].map((name) => readFileSync(asset(name), "utf8")).join("\n");
 const script = await bundleInlineScript(asset("main.ts"));
 
 const PLACEHOLDERS = /\/\* CANVAS_STYLES \*\/|\/\* CANVAS_SCRIPT \*\/|CANVAS_PAYLOAD/g;

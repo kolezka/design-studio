@@ -11,6 +11,8 @@ export interface DraftSummary {
   versions: number[];
   /** Version number to a fingerprint that changes when the file is rewritten. */
   versionHashes: Record<string, string>;
+  /** When the first version file was created, in milliseconds since the epoch, or null when unknown. */
+  createdAt: number | null;
 }
 
 export interface TargetDrafts {

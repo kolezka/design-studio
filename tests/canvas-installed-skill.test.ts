@@ -64,12 +64,12 @@ test.skipIf(!claude)("marketplace-installed skill serves its bootstrap from an u
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toContain("text/html");
   const html = await response.text();
-  expect(html).toContain("Proposal graph");
+  expect(html).toContain('id="chatToggle"');
   expect(html).toContain("Installed skill draft");
   const preview = await fetch(new URL("d/home/sample/v1.html", url));
   expect(preview.status).toBe(200);
   expect(await preview.text()).toContain("Installed preview content");
-  const script = `const { renderCanvasPage } = await import(${JSON.stringify(join(installed, "src", "server", "page.ts"))}); const html = renderCanvasPage({ projectName: 'Standalone project', root: '/tmp/design', theme: 'light', width: 1440, height: 900, targets: [] }); if (!html.includes('Proposal graph') || !html.includes('Standalone project')) process.exit(1);`;
+  const script = `const { renderCanvasPage } = await import(${JSON.stringify(join(installed, "src", "server", "page.ts"))}); const html = renderCanvasPage({ projectName: 'Standalone project', root: '/tmp/design', theme: 'light', width: 1440, height: 900, targets: [] }); if (!html.includes('id="chatToggle"') || !html.includes('Standalone project')) process.exit(1);`;
   const direct = Bun.spawn([processExecPath(), "-e", script], { cwd: project, stdout: "pipe", stderr: "pipe", env: { ...process.env, NODE_PATH: "" } });
   const [code, error] = await Promise.all([direct.exited, new Response(direct.stderr).text()]);
   expect({ code, error }).toEqual({ code: 0, error: "" });
@@ -77,7 +77,7 @@ test.skipIf(!claude)("marketplace-installed skill serves its bootstrap from an u
 
 test.skipIf(!claude || !browser || !chrome)("marketplace-installed skill bootstraps a rendered graph in a browser", async () => {
   const { url } = await fixture();
-  await runBrowser("open", `${url}?static=1`);
+  await runBrowser("open", `${url}?view=history&static=1`);
   await runBrowser("wait", "--text", "Installed skill draft");
   const result = JSON.parse(await runBrowser("eval", "--json", `(() => { const card = document.querySelector('article[data-node="home/sample/v1"]'); const frame = card?.querySelector('iframe'); return { title: card?.textContent, src: frame?.getAttribute('src'), project: document.querySelector('#project')?.textContent, style: card && getComputedStyle(card).position }; })()`)).data.result;
   expect(result.title).toContain("Installed skill draft");

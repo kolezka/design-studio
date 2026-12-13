@@ -31,5 +31,6 @@ function readDraft(candidate: unknown, target: string): Draft | null {
     metaError: typeof candidate.metaError === "string" ? candidate.metaError : "",
     versions,
     versionHashes: isRecord(candidate.versionHashes) ? candidate.versionHashes : {},
+    createdAt: Number.isSafeInteger(candidate.createdAt) && (candidate.createdAt as number) >= 0 ? (candidate.createdAt as number) : null,
   };
 }

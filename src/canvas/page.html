@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Proposal graph</title>
+    <title>Design Studio</title>
     <style>
       /* CANVAS_STYLES */
     </style>
@@ -26,12 +26,11 @@
     <div class="layout">
       <main>
         <div class="topline">
-          <div>
-            <div class="eyebrow">Design exploration</div>
-            <h1>Proposal graph</h1>
-            <p>Follow the thinking, from first draft to next idea.</p>
+          <h1 class="visually-hidden">Revision history</h1>
+          <div class="topline-actions">
+            <a id="workspaceLink" href="./">Back to editor</a>
+            <button id="fitTop">Fit canvas</button>
           </div>
-          <button id="fitTop">Fit canvas</button>
         </div>
         <section
           class="canvas"
@@ -80,6 +79,11 @@
             <ol class="chat-log" id="chatLog" aria-live="polite" hidden></ol>
             <div class="chat-context" title="Click or right-click an element in the preview, drag a box around several, or use the arrow keys. Nested frames and closed shadow roots cannot be inspected.">
               <span class="chat-chip" id="chatDraft" hidden></span>
+              <span class="chat-chip chat-intent" id="chatIntent" hidden><span id="chatIntentText"></span><button
+                id="cancelIntent"
+                type="button"
+                aria-label="Cancel this action"
+              >×</button></span>
               <span class="selection" id="selection">No element selected yet.</span>
             </div>
             <div class="chat-compose">
@@ -100,6 +104,51 @@
           </aside>
         </section>
       </main>
+    </div>
+    <div class="workspace workspace-chat-layout" id="workspace" hidden>
+      <section class="workspace-surface" id="workspaceSurface" aria-label="Design workspace">
+        <div class="ws-bar" role="toolbar" aria-label="Workspace">
+          <button id="boardButton" type="button">Variants</button>
+          <strong class="ws-title" id="variantTitle"></strong>
+          <nav class="seg ws-views" id="viewTabs" aria-label="Views"></nav>
+          <span class="ws-activity" id="workspaceActivity"></span>
+          <button id="viewChange" type="button" hidden></button>
+          <span class="ws-spacer"></span>
+          <button id="selectElement" type="button" aria-pressed="false">Select element</button>
+          <button id="compareToggle" type="button" aria-pressed="false">Compare</button>
+          <button id="forkVariant" type="button">Fork</button>
+          <button id="doneToggle" type="button" aria-pressed="false">Mark done</button>
+          <button id="newVariant" type="button">New variant</button>
+          <button id="chatToggle" type="button" aria-expanded="false" aria-controls="inspector">Chat</button>
+          <a id="historyLink" href="?view=history">History</a>
+        </div>
+        <p class="ws-error" id="workspaceError" role="alert" hidden></p>
+        <div class="ws-editor" id="editor" hidden>
+          <div class="ws-stage">
+            <figure class="ws-pane">
+              <figcaption id="primaryLabel"></figcaption>
+              <div class="ws-frame-box" id="primaryBox" data-fit="contain"></div>
+            </figure>
+            <figure class="ws-pane" id="comparePane" hidden>
+              <figcaption><label for="compareWith">Compare with</label> <select id="compareWith"></select></figcaption>
+              <div class="ws-frame-box" id="compareBox" data-fit="contain"></div>
+            </figure>
+          </div>
+          <aside class="ws-history" aria-labelledby="revisionsTitle">
+            <h2 id="revisionsTitle">Revisions</h2>
+            <ol id="revisionList"></ol>
+            <button id="backToLatest" type="button" hidden>Back to latest</button>
+            <button id="restoreRevision" type="button" hidden>Restore as next revision</button>
+          </aside>
+        </div>
+        <div class="ws-board" id="board" hidden>
+          <ul class="ws-board-list" id="boardList"></ul>
+        </div>
+        <div class="ws-empty" id="workspaceEmpty" hidden>
+          <p>No variants yet. Describe a direction and the agent drafts it.</p>
+          <button id="firstVariant" class="primary" type="button">Create the first variant</button>
+        </div>
+      </section>
     </div>
     <dialog id="dialog" aria-labelledby="dialogTitle">
       <div class="dialog-head">

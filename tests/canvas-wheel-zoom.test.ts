@@ -17,7 +17,7 @@ async function evaluate(js: string) { return JSON.parse(await run("eval", "--jso
 
 test.skipIf(!chrome || !browser)("wheel zoom preserves the point under the pointer and leaves inspector scrolling alone", async () => {
   await run("set", "viewport", "1600", "1000");
-  await run("open", `http://127.0.0.1:${server.port}/?static=1`);
+  await run("open", `http://127.0.0.1:${server.port}/?view=history&static=1`);
   const result = await evaluate(`(() => {
     const canvas = document.querySelector('#canvas');
     const world = document.querySelector('#world');

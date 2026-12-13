@@ -48,7 +48,7 @@ test.skipIf(!CHROME || !BROWSER)("phone previews with long metadata do not overl
     output += new TextDecoder().decode(value);
   }
   await browser("set", "viewport", "1600", "1000");
-  await browser("open", `${/http:\/\/127\.0\.0\.1:\d+\//.exec(output)![0]}?static=1`);
+  await browser("open", `${/http:\/\/127\.0\.0\.1:\d+\//.exec(output)![0]}?view=history&static=1`);
   await browser("click", "#phone");
   await browser("wait", "--text", "Sibling");
   expect(await evaluate(`document.querySelector('#phone').getAttribute('aria-current')`)).toBe("page");

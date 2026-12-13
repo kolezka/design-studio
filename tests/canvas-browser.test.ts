@@ -56,7 +56,7 @@ async function start(extraDrafts = 0, live = false) {
     output += new TextDecoder().decode(value);
   }
   const url = /http:\/\/127\.0\.0\.1:\d+\//.exec(output)![0];
-  await browser("open", `${url}?theme=dark${live ? "" : "&static=1"}`);
+  await browser("open", `${url}?view=history&theme=dark${live ? "" : "&static=1"}`);
   await browser("set", "viewport", "1600", "1000");
   await browser("wait", "--text", "Variant");
   return root;

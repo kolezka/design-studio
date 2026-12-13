@@ -2,7 +2,7 @@
 // channel server and prints each as one JSON line, which the Monitor tool turns into an
 // event in the session. This works without --dangerously-load-development-channels.
 import { type ChannelEntry, findChannel } from "./registry";
-import { readChatMessage } from "../shared/chat";
+import { isProjectContext, readChatMessage } from "../shared/chat";
 import { isRecord } from "../shared/guards";
 
 const RETRY_MS = 500;
@@ -77,6 +77,7 @@ function readFrame(frame: string): Record<string, unknown> | null {
   if (event !== "prompt") return null;
   const message = readChatMessage(value);
   if (!message?.context) return null;
+  if (isProjectContext(message.context)) return { type: "prompt", source: "design-studio", message_id: message.id, scope: "project", text: message.text };
   const { target, draft, version } = message.context;
   return { type: "prompt", source: "design-studio", message_id: message.id, target, draft, version, text: message.text };
 }

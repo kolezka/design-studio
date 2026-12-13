@@ -1,0 +1,298 @@
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const canvas = join(import.meta.dir, "..", "bin", "design-studio");
+const browser = Bun.which("agent-browser");
+const chrome = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", Bun.which("google-chrome"), Bun.which("chromium")].find((p) => p && existsSync(p));
+const session = `canvas-workspace-${process.pid}`;
+let root = "";
+let stateDir = "";
+let server: ReturnType<typeof Bun.spawn> | undefined;
+let base = "";
+
+afterEach(async () => {
+  if (browser) Bun.spawnSync([browser, "--session", session, "close"], { stdout: "ignore", stderr: "ignore" });
+  if (server) {
+    server.kill();
+    await server.exited;
+    server = undefined;
+  }
+  if (root) rmSync(root, { recursive: true, force: true });
+  if (stateDir) rmSync(stateDir, { recursive: true, force: true });
+  root = stateDir = "";
+});
+
+async function run(...args: string[]) {
+  const proc = Bun.spawn([browser!, "--session", session, ...args], { stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (code) throw new Error(`agent-browser ${args[0]}: ${err} ${out}`);
+  return out.trim();
+}
+async function evaluate(expression: string) {
+  return JSON.parse(await run("eval", "--json", expression)).data.result;
+}
+async function until(expression: string, label: string) {
+  for (let i = 0; i < 80; i++) {
+    // The page may be navigating; that reading is retried, not trusted.
+    if (await evaluate(expression).catch(() => false)) return;
+    await Bun.sleep(100);
+  }
+  throw new Error(`Timed out waiting for ${label}: ${JSON.stringify(await evaluate(STATE))}`);
+}
+function at(query: string) {
+  const url = new URL(base);
+  for (const [name, value] of new URLSearchParams(query)) url.searchParams.set(name, value);
+  return url.href;
+}
+async function click(selector: string) {
+  await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+}
+
+function draft(target: string, id: string, meta: object, versions: number[]) {
+  const dir = join(root, ".design", "drafts", target, id);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "meta.json"), JSON.stringify(meta));
+  for (const version of versions) writeFileSync(join(dir, `v${version}.html`), `<!doctype html><h1>${target} ${id} v${version}</h1>`);
+}
+
+async function start(setup: () => Promise<void> | void, query = "") {
+  root = mkdtempSync(join(tmpdir(), "canvas-workspace-"));
+  mkdirSync(join(root, ".design", "drafts"), { recursive: true });
+  await setup();
+  stateDir = mkdtempSync(join(tmpdir(), "canvas-workspace-state-"));
+  server = Bun.spawn(["bun", canvas, "canvas", "--port", "0"], {
+    cwd: root, stdout: "pipe", stderr: "pipe", env: { ...process.env, DESIGN_STUDIO_STATE_DIR: stateDir },
+  });
+  const reader = server.stdout.getReader();
+  let output = "";
+  while (!/http:\/\/127\.0\.0\.1:\d+\//.test(output)) {
+    const next = await reader.read();
+    if (next.done) throw new Error(`canvas exited: ${await new Response(server.stderr).text()}`);
+    output += new TextDecoder().decode(next.value);
+  }
+  // The full URL carries ?key=, which saving done state requires.
+  base = output.match(/http:\/\/127\.0\.0\.1:\d+\/\S*/)![0];
+  await run("set", "viewport", "1400", "900");
+  await run("open", at(query));
+}
+
+const STATE = `(() => ({
+  screen: document.querySelector('#workspace')?.dataset.screen,
+  title: document.querySelector('#variantTitle')?.textContent,
+  label: document.querySelector('#primaryLabel')?.textContent,
+  done: document.querySelector('#doneToggle')?.textContent,
+  chat: !document.querySelector('#inspector')?.hidden,
+  intent: document.querySelector('#chatIntent')?.hidden ? '' : document.querySelector('#chatIntentText')?.textContent,
+  description: document.querySelector('#description')?.value,
+  change: document.querySelector('#viewChange')?.hidden ? '' : document.querySelector('#viewChange')?.textContent,
+  error: document.querySelector('#workspaceError')?.hidden ? '' : document.querySelector('#workspaceError')?.textContent,
+  focus: document.activeElement?.id,
+}))()`;
+
+async function twoVariants() {
+  draft("home", "a", { variant: "alpha", versions: { v1: {}, v2: { parent: { draft: "a", version: 1 } }, v3: { parent: { draft: "a", version: 2 } } } }, [1, 2, 3]);
+  draft("settings", "a", { variant: "alpha", versions: { v1: {} } }, [1]);
+  // createdAt comes from the files, so beta must be written measurably later.
+  await Bun.sleep(1100);
+  draft("home", "b", { variant: "beta", variantParent: "alpha", versions: { v1: {} } }, [1]);
+}
+
+/** Real boxes: hidden parts take no space and the editor preview is inside the viewport. */
+const LAYOUT = `(() => {
+  const box = (s) => document.querySelector(s)?.getBoundingClientRect();
+  const preview = box('#primaryBox');
+  return {
+    layout: box('.layout').height,
+    top: box('#workspace').top < innerHeight / 2,
+    preview: preview.width > 100 && preview.height > 100 && preview.top < innerHeight && preview.left >= 0 && preview.right <= innerWidth + 1,
+    compare: box('#comparePane').height,
+    restore: box('#restoreRevision').height,
+  };
+})()`;
+
+const enabled = !!browser && !!chrome;
+
+test.skipIf(!enabled)("opens the newest unfinished variant; Done and Resume keep the screen and drive the next entry", async () => {
+  await start(twoVariants, "?static=1");
+  await until(`document.querySelector('#workspace')?.dataset.screen === 'editor' && !!document.querySelector('#primaryBox iframe')`, "editor");
+  expect(await evaluate(STATE)).toMatchObject({ screen: "editor", title: "beta", chat: false, error: "" });
+  expect(await evaluate(`!!document.querySelector('.layout')?.hidden`)).toBe(true);
+  // The editor is on screen, not pushed below a hidden-but-rendered graph.
+  expect(await evaluate(LAYOUT)).toEqual({ layout: 0, top: true, preview: true, compare: 0, restore: 0 });
+  expect(await evaluate(`document.title`)).toBe("Design Studio");
+
+  await click("#doneToggle");
+  await until(`document.querySelector('#doneToggle').textContent === 'Resume'`, "done saved");
+  expect((await evaluate(STATE)).screen).toBe("editor");
+
+  await click("#boardButton");
+  const board = await evaluate(`[...document.querySelectorAll('.ws-card')].map(c => ({ key: c.dataset.variant, done: c.dataset.done }))`);
+  expect(board).toEqual([{ key: "variant:alpha", done: "false" }, { key: "variant:beta", done: "true" }]);
+
+  // Entry prefers unfinished work, so the reload opens alpha.
+  await run("open", at("?static=1"));
+  await until(`document.querySelector('#variantTitle')?.textContent === 'alpha'`, "alpha on entry");
+  await click("#doneToggle");
+  await until(`document.querySelector('#doneToggle').textContent === 'Resume'`, "alpha done");
+  await run("open", at("?static=1"));
+  await until(`document.querySelector('#workspace')?.dataset.screen === 'board'`, "board when everything is done");
+
+  // Resuming from the board does not leave it.
+  await click(`.ws-card[data-variant="variant:beta"] .ws-card-done`);
+  await until(`document.querySelector('.ws-card[data-variant="variant:beta"]')?.dataset.done === 'false'`, "beta resumed");
+  expect((await evaluate(STATE)).screen).toBe("board");
+}, 60_000);
+
+test.skipIf(!enabled)("revision history: inspect, compare and restore as the next revision; fork asks for a direction", async () => {
+  await start(twoVariants, "?static=1");
+  await until(`document.querySelector('#variantTitle')?.textContent === 'beta'`, "beta");
+  await click(`.ws-card-title, #boardButton`);
+  await until(`document.querySelector('#workspace')?.dataset.screen === 'board'`, "board");
+  await click(`.ws-card[data-variant="variant:alpha"] .ws-card-title`);
+  await until(`document.querySelector('#primaryLabel')?.textContent.includes('v3 · latest')`, "alpha latest");
+  expect(await evaluate(`[...document.querySelectorAll('#viewTabs a')].map(a => a.textContent)`)).toEqual(["home", "settings"]);
+  expect(await evaluate(`[...document.querySelectorAll('#revisionList .ws-revision')].map(b => b.textContent)`)).toEqual(["v3", "v2", "v1"]);
+
+  await click(`#revisionList .ws-revision[data-version="1"]`);
+  await until(`document.querySelector('#primaryLabel')?.textContent.endsWith('v1')`, "v1 shown");
+  expect(await evaluate(`!document.querySelector('#restoreRevision').hidden && !document.querySelector('#backToLatest').hidden`)).toBe(true);
+
+  await click("#compareToggle");
+  await until(`!document.querySelector('#comparePane').hidden && !!document.querySelector('#compareBox iframe')`, "compare pane");
+  expect(await evaluate(`document.querySelector('#compareWith').value`)).toBe("3");
+  expect(await evaluate(`document.querySelector('#compareBox iframe').getAttribute('src')`)).toContain("/home/a/v3.html");
+  expect(await evaluate(`document.querySelector('#primaryBox iframe:not(.staged)').getAttribute('src')`)).toContain("/home/a/v1.html");
+
+  await click("#restoreRevision");
+  const restoring = await evaluate(STATE);
+  expect(restoring).toMatchObject({ chat: true, intent: "Restore v1 as the next revision", description: "Restore v1 as the next revision.", focus: "description" });
+  expect(await evaluate(`document.querySelector('#request').value`)).toContain("content of v1");
+
+  // Moving to another revision drops a restore that named the old one.
+  await click("#backToLatest");
+  await until(`document.querySelector('#chatIntent').hidden`, "restore intent cleared");
+
+  await click("#forkVariant");
+  expect((await evaluate(STATE)).intent).toBe("Fork v3 into a new variant");
+  await click("#cancelIntent");
+  expect((await evaluate(STATE)).intent).toBe("");
+
+  // The chat toggle opens and closes the panel without picking anything.
+  await click("#chatToggle");
+  expect((await evaluate(STATE)).chat).toBe(false);
+  await click("#chatToggle");
+  expect((await evaluate(STATE)).chat).toBe(true);
+}, 60_000);
+
+test.skipIf(!enabled)("a phone-width editor shows its preview and the opened chat on screen", async () => {
+  await start(twoVariants, "?static=1");
+  await run("set", "viewport", "390", "844");
+  await until(`document.querySelector('#workspace')?.dataset.screen === 'editor' && !!document.querySelector('#primaryBox iframe')`, "editor");
+  expect(await evaluate(LAYOUT)).toEqual({ layout: 0, top: true, preview: true, compare: 0, restore: 0 });
+  expect(await evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
+  await click("#chatToggle");
+  const chat = await evaluate(`(() => { const r = document.querySelector('#inspector').getBoundingClientRect(); return { width: r.width, height: r.height, left: r.left, right: r.right }; })()`);
+  expect(chat.width).toBeGreaterThan(200);
+  expect(chat.height).toBeGreaterThan(50);
+  expect(chat.left).toBeGreaterThanOrEqual(0);
+  expect(chat.right).toBeLessThanOrEqual(391);
+}, 60_000);
+
+test.skipIf(!enabled)("an empty project offers the first variant through the project chat", async () => {
+  await start(() => {}, "?static=1");
+  await until(`document.querySelector('#workspace')?.dataset.screen === 'empty'`, "empty screen");
+  await click("#firstVariant");
+  const state = await evaluate(STATE);
+  expect(state).toMatchObject({ chat: true, intent: "First variant", focus: "description" });
+  await evaluate(`(() => { const d = document.querySelector('#description'); d.value = 'Calm and minimal'; d.dispatchEvent(new Event('input')); })()`);
+  const request = await evaluate(`document.querySelector('#request').value`);
+  expect(request).toContain("the first variant");
+  expect(request).toContain("Calm and minimal");
+}, 60_000);
+
+test.skipIf(!enabled)("live updates: a new revision replaces the preview in place; elsewhere it is offered, not jumped to", async () => {
+  await start(twoVariants);
+  await until(`document.querySelector('#variantTitle')?.textContent === 'beta' && !!document.querySelector('#primaryBox iframe')`, "beta");
+  await click("#chatToggle");
+  await evaluate(`document.querySelector('#description').focus()`);
+
+  draft("home", "b", { variant: "beta", variantParent: "alpha", versions: { v1: {}, v2: { parent: { draft: "b", version: 1 } } } }, [1, 2]);
+  await until(`document.querySelector('#primaryLabel')?.textContent.includes('v2 · latest')`, "beta v2");
+  await until(`document.querySelectorAll('#primaryBox iframe').length === 1`, "staged frame committed");
+  expect(await evaluate(`document.querySelector('#primaryBox iframe').getAttribute('src')`)).toContain("/home/b/v2.html");
+
+  draft("home", "a", { variant: "alpha", versions: { v1: {}, v2: { parent: { draft: "a", version: 1 } }, v3: { parent: { draft: "a", version: 2 } }, v4: { parent: { draft: "a", version: 3 } } } }, [1, 2, 3, 4]);
+  await until(`!document.querySelector('#viewChange').hidden`, "view change offer");
+  const state = await evaluate(STATE);
+  expect(state).toMatchObject({ screen: "editor", title: "beta", focus: "description" });
+  expect(state.change).toContain("alpha");
+
+  await click("#viewChange");
+  await until(`document.querySelector('#primaryLabel')?.textContent.includes('v4 · latest')`, "alpha v4 after the user asked");
+}, 60_000);
+
+test.skipIf(!enabled)("?view=history keeps the lineage graph and links back to the workspace", async () => {
+  await start(twoVariants, "?view=history&static=1");
+  await until(`document.querySelectorAll('[data-node]').length === 5`, "graph cards");
+  expect(await evaluate(`document.querySelector('#workspace').hidden`)).toBe(true);
+  const back = new URL(await evaluate(`document.querySelector('#workspaceLink').href`));
+  expect(back.searchParams.get("view")).toBeNull();
+  expect(back.searchParams.has("static")).toBe(true);
+  expect(await evaluate(`[...document.querySelectorAll('.topline')].map(t => t.textContent).join(' ')`)).not.toContain("Proposal graph");
+}, 60_000);
+
+const SCREENS = `(() => { window.__screens = []; const w = document.querySelector('#workspace'); window.__screens.push(w.dataset.screen); new MutationObserver(() => window.__screens.push(w.dataset.screen)).observe(w, { attributes: true, attributeFilter: ['data-screen'] }); })()`;
+const REQUEST = `document.querySelector('#request').value`;
+function marker(target: string, id: string, version: number) {
+  const dir = join(root, ".design", ".live", "writing");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${target}~${id}~v${version}`), "");
+}
+
+test.skipIf(!enabled)("a staged preview binds the chat only once it is on show, and a failed one never takes over", async () => {
+  await start(() => {
+    draft("home", "s", { variant: "solo", versions: { v1: {}, v2: { parent: { draft: "s", version: 1 } } } }, [1, 2]);
+    // Navigates away before the bridge can report ready: this revision never handshakes.
+    writeFileSync(join(root, ".design", "drafts", "home", "s", "v2.html"), `<!doctype html><script>location.replace("about:blank")</script><h1>bad</h1>`);
+  }, "?static=1");
+  await until(`document.querySelector('#variantTitle')?.textContent === 'solo' && !!document.querySelector('#primaryBox iframe')`, "solo");
+  await click("#chatToggle");
+  await evaluate(`(() => { const d = document.querySelector('#description'); d.value = 'Tighter'; d.dispatchEvent(new Event('input')); })()`);
+
+  await click(`#revisionList .ws-revision[data-version="1"]`);
+  await until(`${REQUEST}.includes('home/s (v1)') && document.querySelectorAll('#primaryBox iframe').length === 1`, "v1 committed and bound");
+
+  await click(`#revisionList .ws-revision[data-version="2"]`);
+  // v2 is only staged: the picture and the request both stay on v1.
+  expect(await evaluate(`document.querySelector('#primaryLabel').textContent`)).toContain("Loading v2");
+  expect(await evaluate(REQUEST)).toContain("home/s (v1)");
+  await until(`document.querySelector('#primaryLabel').textContent.includes('v2 failed to load')`, "failure reported");
+  expect(await evaluate(REQUEST)).toContain("home/s (v1)");
+  expect(await evaluate(REQUEST)).not.toContain("(v2)");
+  expect(await evaluate(`[...document.querySelectorAll('#primaryBox iframe')].map(f => f.getAttribute('src').split('?')[0])`)).toEqual(["./d/home/s/v1.html"]);
+}, 60_000);
+
+test.skipIf(!enabled)("entry during the agent's first write waits for the named variant instead of opening a placeholder", async () => {
+  await start(() => marker("home", "n", 1));
+  await until(`document.querySelector('#workspace')?.dataset.screen === 'empty'`, "empty while only a placeholder exists");
+  await evaluate(SCREENS);
+  await Bun.sleep(800);
+  expect((await evaluate(STATE)).screen).toBe("empty");
+  draft("home", "n", { variant: "north", versions: { v1: {} } }, [1]);
+  await until(`document.querySelector('#variantTitle')?.textContent === 'north' && document.querySelector('#primaryLabel').textContent.includes('v1')`, "named variant opened");
+  expect(await evaluate(`window.__screens`)).not.toContain("board");
+}, 60_000);
+
+test.skipIf(!enabled)("activity after load on the empty screen opens only the finished named variant, never via the board", async () => {
+  await start(() => {});
+  await until(`document.querySelector('#workspace')?.dataset.screen === 'empty'`, "empty");
+  await evaluate(SCREENS);
+  marker("home", "n", 1);
+  await Bun.sleep(1200);
+  expect((await evaluate(STATE)).screen).toBe("empty");
+  draft("home", "n", { variant: "north", versions: { v1: {} } }, [1]);
+  await until(`document.querySelector('#variantTitle')?.textContent === 'north' && document.querySelector('#primaryLabel').textContent.includes('v1')`, "named variant opened");
+  expect(await evaluate(`window.__screens`)).not.toContain("board");
+}, 60_000);

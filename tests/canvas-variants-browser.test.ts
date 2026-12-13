@@ -65,7 +65,7 @@ async function start() {
     output += new TextDecoder().decode(next.value);
   }
   await run("set", "viewport", "1600", "1000");
-  await run("open", `${output.match(/http:\/\/127\.0\.0\.1:\d+\//)![0]}?static=1`);
+  await run("open", `${output.match(/http:\/\/127\.0\.0\.1:\d+\//)![0]}?view=history&static=1`);
   await run("wait", "--text", "Legacy ambiguous");
 }
 

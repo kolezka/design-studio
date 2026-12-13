@@ -1,48 +1,63 @@
-// The chat dock at the bottom of the canvas: what is selected, a message box that sends the
-// request straight to the agent session, and the conversation. Copying the request as
-// text stays available for sessions the canvas cannot reach.
-import type { ChatMessage, Transport } from "../shared/chat";
-import { announce, byId, create, onClick } from "./dom";
+import type { WritingDraft } from "../shared/activity";
+import { isProjectContext, type ChatMessage, type Transport } from "../shared/chat";
+import { announce, button, byId, create, onClick } from "./dom";
 import type { VersionNode } from "./graph/types";
-import { describeSelection, requestText, type Selection } from "./request";
+import type { Selection } from "./request";
+
+export interface CapturedContext {
+  node: VersionNode | undefined;
+  selection: Selection | null;
+  intent: unknown;
+}
 
 export interface InspectorHandlers {
-  /** The user typed in the description. */
   onDescribe(): void;
   onClose(): void;
-  /**
-   * The user pressed Send. `id` names the message, so the server's echo and the agent's
-   * answer can be matched to it. Resolves with an error to show, or null once the session has it.
-   */
-  onSend(description: string, id: string): Promise<string | null>;
+  compose(description: string, context: CapturedContext): string;
+  /** Resolves with a delivery error, or null once the session has the message. */
+  onSend(description: string, id: string, context: CapturedContext): Promise<string | null>;
 }
 
 type Delivery = "sending" | "sent" | "seen" | "failed";
+type Draft = { text: string; revision: number; sending: boolean };
 
-/** Without an answer by then, the user is told what may be wrong. */
 const NO_ANSWER_MS = 60_000;
 
 export class Inspector {
   private readonly panel = byId("inspector");
   private readonly summary = byId("selection");
-  private readonly draft = byId("chatDraft");
+  private readonly scopeChip = byId("chatDraft");
   private readonly description = byId<HTMLTextAreaElement>("description");
   private readonly request = byId<HTMLTextAreaElement>("request");
   private readonly sendButton = byId<HTMLButtonElement>("send");
   private readonly log = byId<HTMLOListElement>("chatLog");
   private readonly status = byId("chatStatus");
   private readonly copyBox = byId<HTMLDetailsElement>("copyBox");
+  private readonly selectors = create("details", "chat-selectors");
+  private readonly selectorList = create("ul");
+  private readonly activity = create("p", "chat-activity");
   private readonly shown = new Map<string, HTMLLIElement>();
+  private readonly drafts = new Map<unknown, Map<string, Draft>>();
   private transport: Transport = null;
-  private node: VersionNode | undefined;
+  private writing: WritingDraft[] = [];
+  private context: CapturedContext = { node: undefined, selection: null, intent: null };
+  private draft: Draft | undefined;
 
   constructor(private readonly handlers: InspectorHandlers) {
+    this.selectors.append(create("summary", "chat-selectors-label", "Selectors"), this.selectorList);
+    this.summary.after(this.selectors);
+    this.activity.setAttribute("role", "status");
+    this.log.before(this.activity);
+    this.log.setAttribute("aria-relevant", "additions text");
     this.description.addEventListener("input", () => {
-      this.autosize();
+      if (this.draft) {
+        this.draft.text = this.description.value;
+        this.draft.revision++;
+      }
+      this.updateComposer();
       handlers.onDescribe();
     });
     this.description.addEventListener("keydown", (event) => {
-      // Enter sends, Shift+Enter starts a new line, as in a chat.
       if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
       event.preventDefault();
       void this.send();
@@ -51,89 +66,153 @@ export class Inspector {
     onClick("copy", () => void this.copy());
     onClick("send", () => void this.send());
     this.setTransport(null);
+    this.show(undefined, null);
   }
 
   open(): void {
     this.panel.hidden = false;
+    this.autosize();
   }
 
   close(): void {
     this.panel.hidden = true;
   }
 
-  /** The dock sits on the canvas, or inside the full preview while that is open. */
   moveInto(parent: Element): void {
-    parent.append(this.panel);
+    if (this.panel.parentElement !== parent) parent.append(this.panel);
   }
 
   forgetDescription(): void {
+    if (!this.draft) return;
+    this.draft.text = "";
+    this.draft.revision++;
     this.description.value = "";
-    this.autosize();
+    this.updateComposer();
   }
 
   focusDescription(): void {
     this.description.focus();
   }
 
-  /** Shows the selection and rebuilds the request from it and the description. */
-  show(node: VersionNode | undefined, selection: Selection | null): void {
-    this.node = node;
-    this.draft.textContent = node ? `${node.target}/${node.id} · v${node.version}` : "";
-    this.draft.hidden = !node;
-    this.summary.textContent = describeSelection(selection);
-    this.request.value = requestText(node, selection, this.description.value);
-    this.sendButton.disabled = !node;
+  show(node: VersionNode | undefined, selection: Selection | null, intent: unknown = null): void {
+    if (!node) selection = null;
+    const selectors = selection ? (selection.items.length > 1 ? selection.items.map((item) => item.selector) : [selection.selector]) : [];
+    const key = node?.key ?? "";
+    let scopedDrafts = this.drafts.get(intent);
+    if (!scopedDrafts) this.drafts.set(intent, scopedDrafts = new Map());
+    let draft = scopedDrafts.get(key);
+    if (!draft) scopedDrafts.set(key, draft = { text: "", revision: 0, sending: false });
+    if (draft !== this.draft) {
+      this.draft = draft;
+      this.description.value = draft.text;
+    }
+    this.context = { node, selection, intent };
+    this.scopeChip.hidden = false;
+    setText(this.scopeChip, scopeLabel(node));
+    this.scopeChip.title = node ? locationLabel(node.target, node.id, node.version) : "";
+    const selectedText = selection?.text.trim();
+    const element = selectors.length > 1
+      ? `${selectors.length} elements${selectedText ? ` · ${selectedText}` : ""}`
+      : selectedText || "Selected element";
+    setText(this.summary, selection ? shorten(element) : "");
+    this.summary.hidden = !selection;
+    this.summary.title = selection ? element : "";
+    this.selectors.hidden = selectors.length === 0;
+    const selectorKey = JSON.stringify(selectors);
+    if (this.selectors.dataset.key !== selectorKey) {
+      this.selectors.open = false;
+      this.selectors.dataset.key = selectorKey;
+      this.selectorList.replaceChildren(...selectors.map((selector) => {
+        const item = create("li");
+        item.append(create("code", "", selector));
+        return item;
+      }));
+    }
+    this.updateComposer();
+    this.showActivity();
   }
 
   setTransport(transport: Transport): void {
     this.transport = transport;
-    this.status.textContent = transport === "channel" ? "Connected to Claude Code" : transport === "dsh" ? "Connected to this session" : "No session connected";
+    setText(this.status, transport === "channel" ? "Connected to Claude Code" : transport === "dsh" ? "Connected to this session" : "No session connected");
     this.status.dataset.state = transport ? "on" : "off";
   }
 
-  /** Adds a message from the server's chat, or updates one this page sent. */
+  setActivity(writing: WritingDraft[]): void {
+    this.writing = writing;
+    this.showActivity();
+  }
+
+  private showActivity(): void {
+    const { node } = this.context;
+    const names = this.writing
+      .filter(({ target, draft }) => !node || (target === node.target && draft === node.id))
+      .map(({ target, draft, version }) => locationLabel(target, draft, version));
+    setText(this.activity, names.length ? `Agent writing ${names.join(", ")}` : "");
+  }
+
   receive(message: ChatMessage): void {
     if (message.from === "agent") {
-      this.append("agent", message.text, message.id);
+      if (!this.shown.has(message.id)) this.append("agent", message.text, message.id);
       const asked = message.replyTo && this.shown.get(message.replyTo);
       if (asked) mark(asked, "seen");
       return;
     }
-    const mine = this.shown.get(message.id);
-    if (mine) {
-      if (mine.dataset.delivery !== "seen") mark(mine, "sent");
-      return;
-    }
-    this.append("user", message.text, message.id);
+    const context = message.context;
+    const chip = !context ? "" : isProjectContext(context) ? "Project" : locationLabel(context.target, context.draft, context.version);
+    const item = this.shown.get(message.id) ?? this.append("user", message.text, message.id, chip);
+    if (item.dataset.delivery !== "seen") mark(item, "sent");
   }
 
   private async send(): Promise<void> {
+    const draft = this.draft;
     const text = this.description.value.trim();
-    if (!text || !this.node || this.sendButton.disabled) return;
-    this.sendButton.disabled = true;
+    if (!draft || !text || this.sendButton.disabled) return;
+    const context = this.context;
+    const revision = draft.revision;
     const id = freshId();
-    const item = this.append("user", text, id, this.draft.textContent ?? "");
-    mark(item, "sending");
-    const error = await this.handlers.onSend(text, id).catch(() => "The message could not be sent.");
-    this.sendButton.disabled = !this.node;
-    if (error !== null) {
-      mark(item, "failed", error);
-      // The request is still good: offer it for pasting by hand.
-      this.copyBox.open = true;
-      announce("Message not sent");
-      return;
-    }
-    if (item.dataset.delivery === "sending") mark(item, "sent");
-    this.forgetDescription();
-    announce("Message sent to the agent");
-    if (this.transport === "channel") {
-      setTimeout(() => {
-        if (item.dataset.delivery === "sent") mark(item, "sent", "No answer yet. Is Claude Code running with the design-studio channel?");
-      }, NO_ANSWER_MS);
-    }
+    const item = this.append("user", text, id, scopeLabel(context.node));
+    const retry = button("Retry", () => void deliver());
+    retry.className = "chat-retry";
+    retry.hidden = true;
+    item.append(retry);
+    const deliver = async () => {
+      if (draft.sending || confirmed(item)) return;
+      draft.sending = true;
+      if (this.draft === draft) this.updateComposer();
+      mark(item, "sending");
+      let error: string | null;
+      try {
+        error = await this.handlers.onSend(text, id, context);
+      } catch {
+        error = "The message could not be sent.";
+      }
+      draft.sending = false;
+      if (error !== null && !confirmed(item)) {
+        mark(item, "failed", error);
+        if (this.draft === draft && draft.revision === revision) this.copyBox.open = true;
+        announce("Message not sent");
+      } else {
+        if (item.dataset.delivery === "sending") mark(item, "sent");
+        if (draft.revision === revision) {
+          draft.text = "";
+          draft.revision++;
+          if (this.draft === draft) this.description.value = "";
+        }
+        announce("Message sent to the agent");
+        if (this.transport === "channel") {
+          setTimeout(() => {
+            if (item.dataset.delivery === "sent") mark(item, "sent", "No answer yet. Is Claude Code running with the design-studio channel?");
+          }, NO_ANSWER_MS);
+        }
+      }
+      if (this.draft === draft) this.updateComposer();
+    };
+    await deliver();
   }
 
   private append(from: "user" | "agent", text: string, id: string, context = ""): HTMLLIElement {
+    const nearEnd = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 24;
     const item = create("li", `chat-message from-${from}`);
     item.dataset.id = id;
     if (context) item.append(create("span", "chat-chip", context));
@@ -142,8 +221,15 @@ export class Inspector {
     this.log.append(item);
     this.shown.set(id, item);
     this.log.hidden = false;
-    item.scrollIntoView({ block: "nearest" });
+    if (nearEnd) this.log.scrollTop = this.log.scrollHeight;
     return item;
+  }
+
+  private updateComposer(): void {
+    const text = this.description.value.trim();
+    this.request.value = this.handlers.compose(text, this.context);
+    this.sendButton.disabled = !text || !this.request.value || Boolean(this.draft?.sending);
+    this.autosize();
   }
 
   private autosize(): void {
@@ -156,7 +242,6 @@ export class Inspector {
       await navigator.clipboard.writeText(this.request.value);
       announce("Request copied");
     } catch {
-      // No clipboard access, for example without focus: leave the text ready for Ctrl+C.
       this.request.focus();
       this.request.select();
       announce("Select and copy the request manually");
@@ -173,8 +258,38 @@ const DELIVERY_TEXT: Record<Delivery, string> = {
 
 function mark(item: HTMLLIElement, delivery: Delivery, detail = ""): void {
   item.dataset.delivery = delivery;
-  const label = item.querySelector(".chat-delivery");
-  if (label) label.textContent = detail ? `${DELIVERY_TEXT[delivery]}: ${detail}` : DELIVERY_TEXT[delivery];
+  const label = item.querySelector<HTMLElement>(".chat-delivery");
+  if (label) setText(label, detail ? `${DELIVERY_TEXT[delivery]}: ${detail}` : DELIVERY_TEXT[delivery]);
+  const retry = item.querySelector<HTMLButtonElement>(".chat-retry");
+  if (retry) {
+    if (delivery !== "failed" && label && document.activeElement === retry) {
+      label.tabIndex = -1;
+      label.focus({ preventScroll: true });
+    }
+    retry.hidden = delivery !== "failed";
+  }
+}
+
+function confirmed(item: HTMLLIElement): boolean {
+  return item.dataset.delivery === "sent" || item.dataset.delivery === "seen";
+}
+
+function setText(element: Node, text: string): void {
+  if (element.textContent !== text) element.textContent = text;
+}
+
+function locationLabel(target: string, draft: string, version: number): string {
+  return `${target}/${draft} · v${version}`;
+}
+
+function scopeLabel(node: VersionNode | undefined): string {
+  if (!node) return "Project";
+  const title = typeof node.meta.title === "string" ? node.meta.title.trim() : "";
+  return title ? `${shorten(title)} · v${node.version}` : locationLabel(node.target, node.id, node.version);
+}
+
+function shorten(text: string): string {
+  return text.length > 100 ? `${text.slice(0, 99)}…` : text;
 }
 
 function freshId(): string {

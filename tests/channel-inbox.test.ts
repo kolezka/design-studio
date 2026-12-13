@@ -54,14 +54,17 @@ function channelEvents() {
   return rpc.filter((line) => line.method === "notifications/claude/channel") as { params: { content: string; meta: Record<string, string> } }[];
 }
 
-async function prompt(id: string, text: string) {
+async function rawPrompt(id: string, text: string, context: object = { target: "home", draft: "hero", version: 1 }) {
   const entry = await waitFor(() => findChannel(project, registry) ?? undefined, "channel registration");
-  const response = await fetch(`http://127.0.0.1:${entry.port}/prompt`, {
+  return fetch(`http://127.0.0.1:${entry.port}/prompt`, {
     method: "POST",
     headers: { authorization: `Bearer ${entry.token}`, "content-type": "application/json" },
-    body: JSON.stringify({ id, text, context: { target: "home", draft: "hero", version: 1 } }),
+    body: JSON.stringify({ id, text, context }),
   });
-  expect(response.status).toBe(200);
+}
+
+async function prompt(id: string, text: string, context?: object) {
+  expect((await rawPrompt(id, text, context)).status).toBe(200);
 }
 
 function startInbox() {
@@ -112,6 +115,82 @@ test("with an inbox attached, a canvas prompt arrives as one JSON line and not a
     expect(channelEvents().length).toBe(before);
   } finally {
     await stop(inbox.proc);
+  }
+});
+
+test("project prompts reach the inbox with their scope and no draft, in the order sent with version prompts", async () => {
+  const inbox = startInbox();
+  try {
+    await waitFor(() => inbox.lines.find((line) => line.type === "ready"), "inbox ready");
+    await prompt("project-0001", "Question about the project: which variant is furthest along?", { scope: "project" });
+    await prompt("project-0002", "Refine home/hero v1: tighter spacing", { target: "home", draft: "hero", version: 1 });
+    await prompt("project-0003", "Start a new variant: a dense dashboard direction", { scope: "project" });
+    await waitFor(() => (inbox.lines.filter((line) => line.type === "prompt").length === 3 ? true : undefined), "three prompts");
+    expect(inbox.lines.filter((line) => line.type === "prompt")).toEqual([
+      { type: "prompt", source: "design-studio", message_id: "project-0001", scope: "project", text: "Question about the project: which variant is furthest along?" },
+      { type: "prompt", source: "design-studio", message_id: "project-0002", target: "home", draft: "hero", version: 1, text: "Refine home/hero v1: tighter spacing" },
+      { type: "prompt", source: "design-studio", message_id: "project-0003", scope: "project", text: "Start a new variant: a dense dashboard direction" },
+    ]);
+  } finally {
+    await stop(inbox.proc);
+  }
+});
+
+test("a project prompt sent with no inbox goes out as a scope-only channel event and is replayed to the next inbox", async () => {
+  await prompt("project-0004", "What should the next direction be?", { scope: "project" });
+  const event = await waitFor(() => channelEvents().find((e) => e.params.meta.message_id === "project-0004"), "project channel event");
+  expect(event.params.meta).toEqual({ scope: "project", message_id: "project-0004" });
+  const inbox = startInbox();
+  try {
+    const replayed = await waitFor(() => inbox.lines.find((line) => line.message_id === "project-0004"), "replayed project prompt");
+    expect(replayed).toEqual({ type: "prompt", source: "design-studio", message_id: "project-0004", scope: "project", text: "What should the next direction be?" });
+  } finally {
+    await stop(inbox.proc);
+  }
+});
+
+test("a prompt that names both the project scope and a draft is refused by the channel", async () => {
+  const entry = await waitFor(() => findChannel(project, registry) ?? undefined, "channel registration");
+  const send = (context: unknown) =>
+    fetch(`http://127.0.0.1:${entry.port}/prompt`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${entry.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ id: "project-bad1", text: "x", context }),
+    });
+  expect((await send({ scope: "project", target: "home", draft: "hero", version: 1 })).status).toBe(400);
+  expect((await send({ scope: "view" })).status).toBe(400);
+  expect((await send({})).status).toBe(400);
+});
+
+test("a retried prompt id reaches the inbox once and is acknowledged; a different payload under it is refused", async () => {
+  const inbox = startInbox();
+  try {
+    await waitFor(() => inbox.lines.find((line) => line.type === "ready"), "inbox ready");
+    const text = "Please restore design draft home/hero: write v3 with the content of v1, unchanged.";
+    const answers = await Promise.all([rawPrompt("retry-0001", text), rawPrompt("retry-0001", text)]);
+    expect(answers.map((r) => r.status)).toEqual([200, 200]);
+    const bodies = await Promise.all(answers.map((r) => r.json()));
+    expect(bodies.filter((b) => b.duplicate === true)).toHaveLength(1);
+    expect((await rawPrompt("retry-0001", "a different request")).status).toBe(409);
+    await Bun.sleep(300);
+    expect(inbox.lines.filter((line) => line.message_id === "retry-0001")).toHaveLength(1);
+  } finally {
+    await stop(inbox.proc);
+  }
+  // Without an inbox, a retry is not sent again as a channel event either.
+  const before = channelEvents().length;
+  await prompt("retry-0002", "a question", { scope: "project" });
+  await prompt("retry-0002", "a question", { scope: "project" });
+  await Bun.sleep(300);
+  expect(channelEvents().length - before).toBe(1);
+  // Nor replayed twice to the next inbox.
+  const next = startInbox();
+  try {
+    await waitFor(() => next.lines.find((line) => line.message_id === "retry-0002"), "replayed retry");
+    await Bun.sleep(200);
+    expect(next.lines.filter((line) => line.message_id === "retry-0002")).toHaveLength(1);
+  } finally {
+    await stop(next.proc);
   }
 });
 

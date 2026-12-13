@@ -20,7 +20,7 @@ async function evaluate(js: string) { return JSON.parse(await run("eval", "--jso
 
 test.skipIf(!chrome || !browser)("pointer focus waits for click while keyboard focus selects", async () => {
   await run("set", "viewport", "1600", "1000");
-  await run("open", `http://127.0.0.1:${server.port}/?static=1`);
+  await run("open", `http://127.0.0.1:${server.port}/?view=history&static=1`);
   await run("find", "text", "Full preview", "click");
   await run("wait", "--fn", "document.querySelector('#dialog').open && document.querySelector('#dialogFrame').dataset.ready === document.querySelector('#dialogFrame').dataset.nonce");
   const point = await evaluate("(() => { const r = document.querySelector('#dialogFrame').getBoundingClientRect(); return { x: r.left + 40, y: r.top + 30 }; })()");
@@ -29,7 +29,13 @@ test.skipIf(!chrome || !browser)("pointer focus waits for click while keyboard f
   expect(await evaluate("document.querySelector('#inspector').hidden")).toBe(true);
   await run("mouse", "up");
   await run("wait", "--fn", "document.querySelector('#selection').textContent.includes('Preview element')");
-  expect(await evaluate("document.querySelector('#selection').textContent")).toContain("button:nth-of-type(1)");
+  expect(await evaluate(`(() => {
+    const focused = document.activeElement;
+    const disclosure = document.querySelector('#inspector .chat-selectors');
+    disclosure.querySelector('summary').click();
+    const code = disclosure.querySelector('code');
+    return disclosure.open && code.getClientRects().length > 0 && document.activeElement === focused ? code.innerText : '';
+  })()`)).toContain("button:nth-of-type(1)");
   await run("press", "Tab");
   await run("wait", "--fn", "document.querySelector('#selection').textContent.includes('Second element')");
 }, 60_000);

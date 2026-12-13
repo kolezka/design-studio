@@ -28,7 +28,7 @@ async function run(...args: string[]) {
 async function evaluate(js: string) { return JSON.parse(await run("eval", "--json", js)).data.result; }
 async function openCanvas(width: number, height: number) {
   await run("set", "viewport", String(width), String(height));
-  await run("open", `http://127.0.0.1:${server.port}/?static=1`);
+  await run("open", `http://127.0.0.1:${server.port}/?view=history&static=1`);
   await run("wait", "--text", "First");
   await run("eval", "window.__draftLoads = 0; document.querySelector('#dialogFrame').addEventListener('load', (e) => { if (e.target.src.includes('ds_nonce')) window.__draftLoads++; })");
 }

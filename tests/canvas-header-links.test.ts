@@ -45,8 +45,8 @@ test.skipIf(!CHROME || !BROWSER)("theme and size switches use canvas colours and
   await browser("set", "viewport", "1600", "1000");
 
   for (const theme of ["light", "dark"]) {
-    await browser("open", `${url}?theme=${theme}&w=1440&h=900&static=1`);
-    await browser("wait", "--text", "Proposal graph");
+    await browser("open", `${url}?view=history&theme=${theme}&w=1440&h=900&static=1`);
+    await browser("wait", "#workspaceLink");
     const links = await evaluate(`(() => { const ink = getComputedStyle(document.body).color; return ['light','dark','desktop','tablet','phone'].map(id => { const a = document.getElementById(id), s = getComputedStyle(a); return { id, current: a.getAttribute('aria-current'), color: s.color, background: s.backgroundColor, decoration: s.textDecorationLine, ink }; }); })()`);
     const current = links.filter((l: { current: string | null }) => l.current === "page").map((l: { id: string }) => l.id);
     expect(current).toEqual([theme, "desktop"]);
