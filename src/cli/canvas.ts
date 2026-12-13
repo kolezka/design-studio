@@ -12,11 +12,12 @@ export function runCanvas(args: string[]): void {
   const draftsDir = join(root, "drafts");
   if (!existsSync(draftsDir)) throw new CliError(`No drafts found: ${draftsDir} does not exist.`);
 
-  // The key is the only thing that lets a page talk to the session, so it never leaves this
-  // process except in the address printed for the user. Any local process can load the page.
-  const chatKey = adapterKey(values.channel) ?? randomBytes(24).toString("hex");
+  // A standalone page needs the key to mark variants done, even without chat.
+  // An adapter already has its key and must not expose it in the child process log.
+  const suppliedKey = adapterKey(values.channel);
+  const chatKey = suppliedKey ?? randomBytes(24).toString("hex");
   const server = startCanvasServer({ root, port: wholeNumber("port", values.port, 0), chatKey, channel: values.channel, sessionProject: values["session-project"] ? resolve(values["session-project"]) : undefined });
-  const address = `http://127.0.0.1:${server.port}/${values.channel ? `?key=${chatKey}` : ""}`;
+  const address = `http://127.0.0.1:${server.port}/${suppliedKey === undefined ? `?key=${chatKey}` : ""}`;
   console.log(`Design canvas on ${address} (${root}). Stop it with: kill ${process.pid}`);
   if (values.open) openInBrowser(address);
 }

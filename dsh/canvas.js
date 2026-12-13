@@ -290,6 +290,12 @@ function emptyPage(root) {
 <script>
 const form = document.getElementById('chat'), message = document.getElementById('message'), status = document.getElementById('status')
 let sending = false
+// Counts every edit, and every edit, focus or send: a reply or refresh check is stale once either moved.
+let edits = 0, activity = 0
+// The id of a prompt the adapter may have steered without the reply arriving, so a retry is not steered twice.
+let unconfirmed = null
+message.addEventListener('input', () => { edits++; activity++ })
+message.addEventListener('focus', () => activity++)
 function messageId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('')
 }
@@ -302,12 +308,18 @@ form.addEventListener('submit', async (event) => {
   const description = message.value.trim()
   if (!description || sending) return
   sending = true
+  activity++
+  const sentEdits = edits
   status.textContent = 'Sending...'
   try {
-    const response = await fetch('api/prompt', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: messageId(), text: promptText(event.submitter?.value === 'new-variant', description), context: { scope: 'project' } }) })
+    const text = promptText(event.submitter?.value === 'new-variant', description)
+    if (unconfirmed?.text !== text) unconfirmed = { id: messageId(), text }
+    const response = await fetch('api/prompt', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: unconfirmed.id, text, context: { scope: 'project' } }) })
     const result = await response.json().catch(() => ({}))
     if (!response.ok || !result.ok) throw new Error(result.error || 'HTTP ' + response.status)
-    message.value = ''
+    unconfirmed = null
+    // Text typed while it was sending is a new message, even if it matches the sent one again.
+    if (edits === sentEdits) message.value = ''
     status.textContent = 'Sent to the agent.'
   } catch (error) {
     // The text stays in the box for a retry.
@@ -316,11 +328,15 @@ form.addEventListener('submit', async (event) => {
     sending = false
   }
 })
+const busy = () => sending || message.value.trim() || document.activeElement === message
 setInterval(async () => {
-  if (sending || message.value.trim() || document.activeElement === message) return
+  if (busy()) return
+  const before = activity
   try {
     const page = await fetch(location.href, { cache: 'no-store' })
-    if (page.ok && !(await page.text()).includes('data-empty-canvas')) location.reload()
+    const ready = page.ok && !(await page.text()).includes('data-empty-canvas')
+    // The user may have typed, focused or sent while the check was out; the next tick tries again.
+    if (ready && !busy() && activity === before) location.reload()
   } catch {}
 }, 5000)
 </script>`

@@ -66,6 +66,9 @@ export class CanvasApp {
     onDescribe: () => this.showRequest(),
     onClose: () => this.closeInspector(),
     onSend: (description, id, captured) => this.sendPrompt(description, id, captured as Captured),
+    onDelivered: ({ intent }) => {
+      if (intent !== null && this.intent === intent) this.setIntent(null);
+    },
     // The same builder as Send, so the copied text is exactly what would be sent.
     compose: (description, captured) => buildPrompt(captured as Captured, description)?.text ?? "",
   });
@@ -118,7 +121,7 @@ export class CanvasApp {
         this.selectingIn = to;
         setSelectMode(to, true);
       },
-      onShownChange: () => this.shownChanged(),
+      onShownChange: (advance) => this.shownChanged(advance),
       onIntent: (intent, prefill) => this.startIntent(intent, prefill),
       onToggleChat: () => (byId("inspector").hidden ? this.openChat() : this.closeInspector()),
       onSelectElement: (node, frame) => this.toggleWorkspaceSelecting(node, frame),
@@ -141,7 +144,10 @@ export class CanvasApp {
       const params = new URLSearchParams(location.search);
       params.set("view", "history");
       byId<HTMLAnchorElement>("historyLink").href = `?${params}`;
-      onClick("cancelIntent", () => this.setIntent(null));
+      onClick("cancelIntent", () => {
+        this.setIntent(null);
+        announce("Action cancelled and draft discarded");
+      });
       void this.enterWorkspace();
     }
     this.refresh();
@@ -286,14 +292,14 @@ export class CanvasApp {
     this.editedKey = node.key;
   }
 
-  private showRequest(): void {
+  private showRequest(advance = false): void {
     if (this.history) {
       this.inspector.show(this.nodeAt(this.editedKey), this.selection);
       return;
     }
     // A new variant is about the project, whatever is open in the editor.
     const node = this.intent?.kind === "new-variant" ? undefined : this.workspace.shownNode();
-    this.inspector.show(node, node ? this.selection : null, this.intent);
+    this.inspector.show(node, node ? this.selection : null, this.intent, advance);
     const chip = byId("chatIntent");
     chip.hidden = this.intent === null;
     byId("chatIntentText").textContent = intentLabel(this.intent, node);
@@ -319,8 +325,6 @@ export class CanvasApp {
     const result = await this.session.send({ id, ...prompt });
     if (!result.ok) return result.error;
     this.inspector.setTransport(result.transport);
-    // Only the action this message carried is finished; the user may have picked another meanwhile.
-    if (captured.intent !== null && this.intent === captured.intent) this.setIntent(null);
     return null;
   }
 
@@ -358,24 +362,29 @@ export class CanvasApp {
   }
 
   private setIntent(intent: Intent): void {
-    this.intent = intent;
+    this.replaceIntent(intent);
     this.showRequest();
   }
 
+  private replaceIntent(intent: Intent): void {
+    if (this.intent && this.intent !== intent) this.inspector.discardIntent(this.intent);
+    this.intent = intent;
+  }
+
   /** The revision or screen changed: a selection made in other content no longer applies. */
-  private shownChanged(): void {
+  private shownChanged(advance = false): void {
     const node = this.workspace.shownNode();
     const source = node ? `${node.key}#${String(node.versionHashes[String(node.version)] ?? "")}` : "";
     if (source !== this.selectionSource) {
       this.selection = null;
       this.selectionSource = source;
-      if (this.intent?.kind === "restore") this.intent = null;
+      if (this.intent?.kind === "restore") this.replaceIntent(null);
     }
     if (this.selectingIn && this.selectingIn !== this.workspace.primaryFrame && this.selectingIn !== this.fullPreview.frame) {
       this.stopSelecting();
       this.workspace.setSelecting(false);
     }
-    this.showRequest();
+    this.showRequest(advance);
   }
 
   private toggleWorkspaceSelecting(node: VersionNode, frame: HTMLIFrameElement): void {

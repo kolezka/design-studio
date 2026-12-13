@@ -165,7 +165,10 @@ test("prompts without the page's origin, token or JSON body are refused before r
 });
 
 test("a canvas started with --no-channel, as DSH does, never relays a Claude Code session in the same project", async () => {
-  const other = Bun.spawn(["bun", CLI, "canvas", "--port", "0", "--no-channel"], { cwd: project, env, stdout: "pipe", stderr: "pipe" });
+  // DSH supplies a private key to its child; a standalone --no-channel launch does not.
+  const other = Bun.spawn(["bun", CLI, "canvas", "--port", "0", "--no-channel"], {
+    cwd: project, env: { ...env, DESIGN_STUDIO_CANVAS_KEY: "a".repeat(48) }, stdout: "pipe", stderr: "pipe",
+  });
   try {
     const reader = other.stdout.getReader();
     let output = "";

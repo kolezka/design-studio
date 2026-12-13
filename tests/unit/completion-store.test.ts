@@ -76,6 +76,15 @@ describe("the completion store", () => {
     expect(() => new CompletionStore(root, join(root, "state"))).toThrow(CompletionStateError);
   });
 
+  test("a two-dot prefix in a directory name is not a parent segment", async () => {
+    const { root, base } = fixture();
+    const inside = join(base, "project", "..cache");
+    expect(() => new CompletionStore(root, inside)).toThrow("inside the design checkout");
+    expect(existsSync(inside)).toBe(false);
+    const outside = new CompletionStore(root, join(base, "..cache"));
+    expect(await outside.set("variant:calm", true)).toEqual(["variant:calm"]);
+  });
+
   test("a refused state folder that does not exist yet is not created", () => {
     const { root, base } = fixture();
     const project = join(base, "project");

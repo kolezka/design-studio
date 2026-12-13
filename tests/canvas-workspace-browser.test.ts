@@ -296,3 +296,94 @@ test.skipIf(!enabled)("activity after load on the empty screen opens only the fi
   await until(`document.querySelector('#variantTitle')?.textContent === 'north' && document.querySelector('#primaryLabel').textContent.includes('v1')`, "named variant opened");
   expect(await evaluate(`window.__screens`)).not.toContain("board");
 }, 60_000);
+
+/** Counts real loads of every board thumbnail; a reload of a connected preview shows up here. */
+const COUNT_BOARD_LOADS = `(() => { window.__loads = 0; for (const f of document.querySelectorAll('#boardList iframe')) f.addEventListener('load', () => window.__loads++); return document.querySelectorAll('#boardList iframe').length; })()`;
+const BOARD_READY = `[...document.querySelectorAll('#boardList iframe')].length === 2 && [...document.querySelectorAll('#boardList iframe')].every(f => f.dataset.nonce && f.dataset.ready === f.dataset.nonce)`;
+
+test.skipIf(!enabled)("board updates keep unchanged thumbnails loaded and the focused control focused", async () => {
+  await start(twoVariants);
+  await until(`document.querySelector('#variantTitle')?.textContent === 'beta' && !!document.querySelector('#primaryBox iframe')`, "beta");
+  await click("#boardButton");
+  await until(BOARD_READY, "thumbnails ready");
+  expect(await evaluate(COUNT_BOARD_LOADS)).toBe(2);
+  await evaluate(`(() => { window.__frames = [...document.querySelectorAll('#boardList iframe')]; const t = document.querySelector('.ws-card[data-variant="variant:alpha"] .ws-card-done'); t.focus(); t.click(); })()`);
+  await until(`document.querySelector('.ws-card[data-variant="variant:alpha"]')?.dataset.done === 'true'`, "alpha done");
+  // Activity on a revision that is not shown yet: a badge, not a new picture.
+  marker("home", "a", 4);
+  await until(`!!document.querySelector('.ws-card[data-variant="variant:alpha"] .ws-badge:not(.ws-done)')`, "writing badge");
+  await Bun.sleep(500);
+  expect(await evaluate(`({
+    loads: window.__loads,
+    same: [...document.querySelectorAll('#boardList iframe')].every((f, i) => f === window.__frames[i] && f.isConnected),
+    focus: document.activeElement === document.querySelector('.ws-card[data-variant="variant:alpha"] .ws-card-done'),
+  })`)).toEqual({ loads: 0, same: true, focus: true });
+}, 60_000);
+
+const SCOPE = `(() => ({
+  label: document.querySelector('#primaryLabel').textContent,
+  frames: [...document.querySelectorAll('#primaryBox iframe:not(.staged)')].map(f => f.getAttribute('src').split('?')[0]),
+  restore: !document.querySelector('#restoreRevision').hidden,
+  select: !document.querySelector('#selectElement').disabled,
+  fork: !document.querySelector('#forkVariant').disabled,
+  request: document.querySelector('#request').value,
+}))()`;
+
+test.skipIf(!enabled)("a different view that fails to load never leaves the old view's preview in scope; a same-view failure keeps it", async () => {
+  await start(() => {
+    draft("home", "a", { variant: "alpha", versions: { v1: {}, v2: { parent: { draft: "a", version: 1 } } } }, [1, 2]);
+    draft("settings", "a", { variant: "alpha", versions: { v1: {} } }, [1]);
+    writeFileSync(join(root, ".design", "drafts", "settings", "a", "v1.html"), `<!doctype html><script>location.replace("about:blank")</script><h1>bad</h1>`);
+  }, "?static=1");
+  await until(`document.querySelector('#variantTitle')?.textContent === 'alpha' && !!document.querySelector('#primaryBox iframe')`, "alpha");
+  await click("#chatToggle");
+  await until(`${REQUEST}.includes('home/a (v2)')`, "chat bound to home");
+
+  await click(`#viewTabs a[data-view="settings/a"]`);
+  // While settings loads, home may stay on screen but is not what actions or the chat are about.
+  const loading = await evaluate(SCOPE);
+  expect({ restore: loading.restore, select: loading.select, fork: loading.fork }).toEqual({ restore: false, select: false, fork: false });
+  expect(loading.request).not.toContain("home/a");
+  expect(loading.label).toContain("Loading settings v1");
+  await until(`document.querySelector('#primaryLabel').textContent.includes('settings v1 failed to load')`, "failure reported");
+  const failed = await evaluate(SCOPE);
+  expect(failed.frames).toEqual([]);
+  expect({ restore: failed.restore, select: failed.select, fork: failed.fork }).toEqual({ restore: false, select: false, fork: false });
+  expect(failed.request).not.toContain("home/a");
+
+  // A same-view failure is the existing contract: the last good revision stays and stays bound.
+  await click(`#viewTabs a[data-view="home/a"]`);
+  await until(`${REQUEST}.includes('home/a (v2)') && document.querySelectorAll('#primaryBox iframe').length === 1`, "home again");
+  expect((await evaluate(SCOPE)).select).toBe(true);
+}, 60_000);
+
+function sharedTarget() {
+  draft("home", "a", { variant: "alpha", versions: { v1: {} } }, [1]);
+  draft("home", "c", { variant: "alpha", versions: { v1: {} } }, [1]);
+  draft("settings", "a", { variant: "alpha", versions: { v1: {} } }, [1]);
+}
+
+test.skipIf(!enabled)("tabs of drafts sharing a target are told apart", async () => {
+  await start(sharedTarget, "?static=1");
+  await until(`document.querySelector('#variantTitle')?.textContent === 'alpha' && document.querySelectorAll('#viewTabs a').length === 3`, "alpha");
+  expect(await evaluate(`[...document.querySelectorAll('#viewTabs a')].map(a => a.textContent)`)).toEqual(["home (a)", "home (c)", "settings"]);
+}, 60_000);
+
+test.skipIf(!enabled)("a background offer clears only when its view is shown, not when the variant opens", async () => {
+  await start(sharedTarget);
+  await until(`document.querySelector('#variantTitle')?.textContent === 'alpha' && !!document.querySelector('#primaryBox iframe')`, "alpha");
+
+  draft("settings", "a", { variant: "alpha", versions: { v1: {}, v2: { parent: { draft: "a", version: 1 } } } }, [1, 2]);
+  await until(`!document.querySelector('#viewChange').hidden`, "offer for the settings view");
+  expect((await evaluate(STATE)).change).toContain("settings v2");
+
+  // Another view of the same variant is not the change.
+  await click(`#viewTabs a[data-view="home/c"]`);
+  await Bun.sleep(300);
+  expect((await evaluate(STATE)).change).toContain("settings v2");
+
+  // Reaching the view by its tab, not the button, settles the offer.
+  await click(`#viewTabs a[data-view="settings/a"]`);
+  await until(`document.querySelector('#primaryLabel').textContent.includes('v2 · latest')`, "settings v2 shown");
+  await until(`document.querySelector('#viewChange').hidden`, "offer dismissed");
+}, 60_000);

@@ -22,6 +22,33 @@ async function start(args: string[], key: string) {
   return proc;
 }
 
+test("standalone --no-channel printed URL allows completion without enabling chat", async () => {
+  const project = join(scratch, "standalone");
+  const draft = join(project, ".design", "drafts", "home", "hero");
+  mkdirSync(draft, { recursive: true });
+  await Bun.write(join(draft, "v1.html"), "<h1>Hero</h1>");
+  const env = { ...process.env, DESIGN_STUDIO_STATE_DIR: join(scratch, "state") };
+  delete (env as NodeJS.ProcessEnv).DESIGN_STUDIO_CANVAS_KEY;
+  const proc = Bun.spawn(["bun", CLI, "canvas", "--no-channel", "--port", "0"], { cwd: project, env, stdout: "pipe", stderr: "pipe" });
+  try {
+    let line = "";
+    for await (const bytes of proc.stdout) {
+      line += new TextDecoder().decode(bytes);
+      if (line.includes("\n")) break;
+    }
+    const url = new URL(line.split(" ")[3]!);
+    const headers = { origin: url.origin, "content-type": "application/json", "x-design-studio-token": url.searchParams.get("key") ?? "" };
+    const done = await fetch(new URL("api/workspace", url), { method: "POST", headers, body: JSON.stringify({ key: "draft:home/hero", done: true }) });
+    expect(done.status).toBe(200);
+    expect(await done.json()).toEqual({ done: ["draft:home/hero"] });
+    const chat = await fetch(new URL("api/prompt", url), { method: "POST", headers, body: JSON.stringify({ id: "message-0001", text: "Hello", context: { scope: "project" } }) });
+    expect(chat.status).toBe(503);
+  } finally {
+    proc.kill();
+    await proc.exited;
+  }
+});
+
 test("with a channel, an adapter key is refused and the canvas does not start", async () => {
   const proc = await start([], KEY);
   const code = await proc.exited;

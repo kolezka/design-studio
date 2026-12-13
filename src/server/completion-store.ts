@@ -162,7 +162,7 @@ function resolveExisting(path: string): string {
 
 function isInside(path: string, folder: string): boolean {
   const rel = relative(folder, path);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
 function reason(error: unknown): string {

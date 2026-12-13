@@ -16,6 +16,7 @@ export interface InspectorHandlers {
   compose(description: string, context: CapturedContext): string;
   /** Resolves with a delivery error, or null once the session has the message. */
   onSend(description: string, id: string, context: CapturedContext): Promise<string | null>;
+  onDelivered?(context: CapturedContext): void;
 }
 
 type Delivery = "sending" | "sent" | "seen" | "failed";
@@ -94,13 +95,24 @@ export class Inspector {
     this.description.focus();
   }
 
-  show(node: VersionNode | undefined, selection: Selection | null, intent: unknown = null): void {
+  discardIntent(intent: object): void {
+    this.drafts.delete(intent);
+  }
+
+  show(node: VersionNode | undefined, selection: Selection | null, intent: unknown = null, advance = false): void {
     if (!node) selection = null;
     const selectors = selection ? (selection.items.length > 1 ? selection.items.map((item) => item.selector) : [selection.selector]) : [];
     const key = node?.key ?? "";
     let scopedDrafts = this.drafts.get(intent);
     if (!scopedDrafts) this.drafts.set(intent, scopedDrafts = new Map());
     let draft = scopedDrafts.get(key);
+    const previous = this.context.node;
+    if (advance && previous && node && previous.key !== key && intent === this.context.intent &&
+        this.draft?.text && !draft?.text && !draft?.sending) {
+      // Move the draft itself so pending sends still guard its latest edits.
+      scopedDrafts.delete(previous.key);
+      scopedDrafts.set(key, draft = this.draft);
+    }
     if (!draft) scopedDrafts.set(key, draft = { text: "", revision: 0, sending: false });
     if (draft !== this.draft) {
       this.draft = draft;
@@ -197,7 +209,10 @@ export class Inspector {
         if (draft.revision === revision) {
           draft.text = "";
           draft.revision++;
-          if (this.draft === draft) this.description.value = "";
+          if (this.draft === draft) {
+            this.description.value = "";
+            this.handlers.onDelivered?.(context);
+          }
         }
         announce("Message sent to the agent");
         if (this.transport === "channel") {

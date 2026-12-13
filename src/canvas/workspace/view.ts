@@ -11,13 +11,26 @@ import type { Entry, VariantEntry, ViewEntry } from "./model";
 
 export type Screen = "loading" | "editor" | "board" | "empty";
 
+interface Card {
+  item: HTMLLIElement;
+  open: HTMLButtonElement;
+  meta: HTMLElement;
+  writing: HTMLElement;
+  done: HTMLElement;
+  toggle: HTMLButtonElement;
+  box: HTMLElement;
+}
+
 export interface WorkspaceHandlers {
   createFrame(): HTMLIFrameElement;
   load(frame: HTMLIFrameElement, node: VersionNode): void;
   /** A staged preview replaced the one on show. */
   onSwap(from: HTMLIFrameElement, to: HTMLIFrameElement): void;
-  /** The revision on show, or the screen, changed. */
-  onShownChange(): void;
+  /**
+   * The revision on show, or the screen, changed. `advance` is true only when a live update
+   * committed a newer revision of the same view while the user followed the latest.
+   */
+  onShownChange(advance?: boolean): void;
   onIntent(intent: Intent, prefill: string): void;
   onToggleChat(): void;
   onSelectElement(node: VersionNode, frame: HTMLIFrameElement): void;
@@ -47,13 +60,18 @@ export class WorkspaceView {
   /** Finished revisions seen so far, to notice new ones outside the editor's view. */
   private known: ReadonlySet<string> | null = null;
   /** The newest result the user is not looking at, offered instead of jumping to it. */
-  private change: { variant: string; view: string; label: string } | null = null;
+  private change: { variant: string; view: string; version: number; label: string } | null = null;
+  /** The staged preview came from a live update, not from the user's navigation. */
+  private stagedAdvance = false;
+  private live = false;
   private doneAvailable = false;
 
   private primary: HTMLIFrameElement | null = null;
   private staged: HTMLIFrameElement | null = null;
   private compareFrame: HTMLIFrameElement | null = null;
   private readonly thumbs = new Map<string, HTMLIFrameElement>();
+  /** Board cards are kept, not rebuilt: moving an iframe in the DOM reloads it. */
+  private readonly cards = new Map<string, Card>();
   /** The version each live frame shows, for routing messages from drafts. */
   private readonly frameNodes = new Map<HTMLIFrameElement, VersionNode>();
   private readonly resize = new ResizeObserver((entries) => {
@@ -80,11 +98,12 @@ export class WorkspaceView {
     onClick("viewChange", () => {
       const change = this.change;
       if (!change) return;
-      this.openVariant(change.variant);
-      this.viewKey = change.view;
-      this.inspect(null);
+      this.inspected = null;
+      this.openVariant(change.variant, change.view);
     });
-    onClick("forkVariant", () => handlers.onIntent({ kind: "fork" }, ""));
+    onClick("forkVariant", () => {
+      if (this.shownNode()) handlers.onIntent({ kind: "fork" }, "");
+    });
     onClick("doneToggle", () => {
       if (this.variantKey) handlers.onDone(this.variantKey, !this.done.has(this.variantKey));
     });
@@ -122,7 +141,8 @@ export class WorkspaceView {
    * not to a revision still loading behind it. Undefined elsewhere.
    */
   shownNode(): VersionNode | undefined {
-    return this.screen === "editor" && this.primary ? this.frameNodes.get(this.primary) : undefined;
+    const node = this.screen === "editor" && this.primary ? this.frameNodes.get(this.primary) : undefined;
+    return node && this.activeView()?.revisions.some((entry) => entry.key === node.key) ? node : undefined;
   }
 
   /** Variants with at least one finished revision: an activity placeholder alone is not one. */
@@ -142,8 +162,9 @@ export class WorkspaceView {
     return this.variants.length > 0;
   }
 
+  /** The editor's preview, only while it shows the open view: a leftover picture takes no requests. */
   get primaryFrame(): HTMLIFrameElement | null {
-    return this.primary;
+    return this.shownNode() ? this.primary : null;
   }
 
   frames(): HTMLIFrameElement[] {
@@ -163,6 +184,10 @@ export class WorkspaceView {
   commit(frame: HTMLIFrameElement): void {
     if (this.staged !== frame) return;
     const old = this.primary;
+    const from = old && this.frameNodes.get(old);
+    const to = this.frameNodes.get(frame);
+    const advance = this.stagedAdvance && !!from && !!to && viewOf(from) === viewOf(to) && to.version > from.version;
+    this.stagedAdvance = false;
     this.staged = null;
     frame.classList.remove("staged");
     this.primary = frame;
@@ -171,7 +196,7 @@ export class WorkspaceView {
     if (old) this.handlers.onSwap(old, frame);
     this.render();
     // Only now does the new revision become the one requests are about.
-    this.handlers.onShownChange();
+    this.handlers.onShownChange(advance);
   }
 
   enter(entry: Entry): void {
@@ -203,9 +228,14 @@ export class WorkspaceView {
     this.noticeChanges();
     // The first finished variant on the empty screen is the answer to the user's request.
     const ready = this.usableVariants();
-    if (this.screen === "empty" && ready.length) this.openVariant(ready[ready.length - 1]!.key);
-    else if (this.screen === "editor" && !this.activeVariant()) this.followView();
-    else this.render();
+    if (this.screen === "empty" && ready.length) return this.openVariant(ready[ready.length - 1]!.key);
+    this.live = true;
+    try {
+      if (this.screen === "editor" && !this.activeVariant()) this.followView();
+      else this.render();
+    } finally {
+      this.live = false;
+    }
   }
 
   /** A draft that gained or changed its variant keeps its view open under the new key. */
@@ -218,13 +248,18 @@ export class WorkspaceView {
     this.handlers.onShownChange();
   }
 
-  openVariant(key: string): void {
+  openVariant(key: string, view?: string): void {
     const variant = this.variants.find((entry) => entry.key === key);
     if (!variant) return this.go(this.variants.length ? "board" : "empty");
-    if (this.change?.variant === key) this.change = null;
+    this.stagedAdvance = false;
     if (this.variantKey !== key) {
       this.variantKey = key;
       this.viewKey = variant.views[0]?.key ?? null;
+      this.inspected = null;
+      this.comparing = false;
+    }
+    if (view && view !== this.viewKey && variant.views.some((entry) => entry.key === view)) {
+      this.viewKey = view;
       this.inspected = null;
       this.comparing = false;
     }
@@ -239,6 +274,8 @@ export class WorkspaceView {
   }
 
   private inspect(version: number | null): void {
+    // The user's own pick: committing it is never an automatic advance.
+    this.stagedAdvance = false;
     this.inspected = version;
     this.compareVersion = null;
     this.render();
@@ -254,7 +291,7 @@ export class WorkspaceView {
           usable.add(node.key);
           if (!this.known || this.known.has(node.key)) continue;
           const onShow = this.screen === "editor" && variant.key === this.variantKey && view.key === this.activeView()?.key;
-          if (!onShow) this.change = { variant: variant.key, view: view.key, label: `${this.titleOf(variant)} · ${view.target} v${node.version}` };
+          if (!onShow) this.change = { variant: variant.key, view: view.key, version: node.version, label: `${this.titleOf(variant)} · ${viewName(variant, view)} v${node.version}` };
         }
       }
     }
@@ -279,11 +316,14 @@ export class WorkspaceView {
     this.empty.hidden = this.screen !== "empty";
     for (const id of ["selectElement", "compareToggle", "forkVariant", "doneToggle", "boardButton"]) byId(id).hidden = !editor;
     byId("newVariant").hidden = this.screen === "empty" || this.screen === "loading";
+    if (editor) this.renderEditor();
+    else this.clearEditor();
+    // An offer is settled once its result is on show, however the user got there.
+    const shown = this.shownNode();
+    if (shown && this.change?.view === viewOf(shown) && shown.version >= this.change.version) this.change = null;
     const viewChange = byId("viewChange");
     viewChange.hidden = !this.change;
     viewChange.textContent = this.change ? `View change: ${this.change.label}` : "";
-    if (editor) this.renderEditor();
-    else this.clearEditor();
     if (this.screen === "board") this.renderBoard();
     else this.clearBoard();
     byId("variantTitle").textContent = editor ? this.titleOf(this.activeVariant()) : this.screen === "board" ? "Variants" : "";
@@ -303,7 +343,7 @@ export class WorkspaceView {
     const tabs = byId("viewTabs");
     tabs.replaceChildren(
       ...variant.views.map((entry) => {
-        const tab = create("a", "", entry.target);
+        const tab = create("a", "", viewName(variant, entry));
         tab.href = "#";
         tab.dataset.view = entry.key;
         if (entry.key === view.key) tab.setAttribute("aria-current", "true");
@@ -321,11 +361,26 @@ export class WorkspaceView {
     const target = this.targetNode();
     const latest = latestUsable(view, this.pending);
     if (target) this.showInPrimary(target);
+    // A picture from another view (or a revision gone from this one) is never what actions are about.
+    const leftover = this.primary && !this.shownNode() ? this.frameNodes.get(this.primary) : undefined;
+    if (leftover && (!target || this.failed === signature(target))) {
+      this.drop(this.primary!);
+      this.primary = null;
+    }
     const shown = this.shownNode();
-    let label = shown ? `${titleOf(shown)} · v${shown.version}${shown.key === latest?.key ? " · latest" : ""}` : "Waiting for the first revision";
-    if (target && this.staged && signature(this.frameNodes.get(this.staged)) === signature(target)) label += ` · Loading v${target.version}`;
-    else if (target && this.failed === signature(target)) label += ` · v${target.version} failed to load`;
+    const name = `${viewName(variant, view)} v${target?.version ?? ""}`;
+    const loading = !!target && !!this.staged && signature(this.frameNodes.get(this.staged)) === signature(target);
+    const failed = !!target && this.failed === signature(target);
+    let label = shown ? `${titleOf(shown)} · v${shown.version}${shown.key === latest?.key ? " · latest" : ""}` : "";
+    if (!shown && leftover && loading) label = `Loading ${name} · still showing ${titleOf(leftover)} v${leftover.version}`;
+    else if (!shown && failed) label = `${name} failed to load`;
+    else if (!shown) label = "Waiting for the first revision";
+    else if (loading) label += ` · Loading v${target!.version}`;
+    else if (failed) label += ` · v${target!.version} failed to load`;
     byId("primaryLabel").textContent = label;
+    this.primaryBox.classList.toggle("ws-leftover", !shown && !!this.primary);
+    byId<HTMLButtonElement>("selectElement").disabled = !shown;
+    byId<HTMLButtonElement>("forkVariant").disabled = !shown;
     // Motion marks the surface the agent is changing; page.css drops it for reduced motion.
     this.primaryBox.classList.toggle("ws-writing", !!shown && view.revisions.some((node) => this.writing.has(node.key)));
     byId("backToLatest").hidden = this.inspected === null || target?.key === latest?.key;
@@ -360,7 +415,7 @@ export class WorkspaceView {
     const others = view.revisions.filter((node) => node.key !== shown?.key && !this.pending.has(node.key));
     if (!this.comparing || !shown || !others.length) {
       pane.hidden = true;
-      byId<HTMLButtonElement>("compareToggle").disabled = !others.length;
+      byId<HTMLButtonElement>("compareToggle").disabled = !shown || !others.length;
       if (this.compareFrame) this.drop(this.compareFrame);
       this.compareFrame = null;
       return;
@@ -393,24 +448,31 @@ export class WorkspaceView {
       this.staged = null;
       return;
     }
+    if (this.failed === signature(node)) {
+      if (this.staged) this.drop(this.staged);
+      this.staged = null;
+      return;
+    }
     if (!this.primary) {
       this.primary = this.place(this.primaryBox, node);
       return;
     }
     if (this.staged && signature(this.frameNodes.get(this.staged)) === signature(node)) return;
-    if (this.failed === signature(node)) return;
     if (this.staged) this.drop(this.staged);
     const frame = this.place(this.primaryBox, node);
     frame.classList.add("staged");
     frame.loading = "eager";
     this.staged = frame;
+    this.stagedAdvance = this.live;
     // No handshake means no usable page: keep the last good one and say so.
     setTimeout(() => {
       if (this.staged !== frame) return;
       this.failed = signature(node);
       this.staged = null;
       this.drop(frame);
-      this.handlers.onPreviewFailed(`v${node.version} did not finish loading; showing the previous preview.`);
+      const kept = this.primary && this.frameNodes.get(this.primary);
+      const same = !!kept && viewOf(kept) === viewOf(node);
+      this.handlers.onPreviewFailed(`v${node.version} did not finish loading${same ? "; showing the previous preview" : ""}.`);
       this.render();
     }, SWAP_TIMEOUT_MS);
   }
@@ -418,58 +480,79 @@ export class WorkspaceView {
   private clearEditor(): void {
     for (const frame of [this.primary, this.staged, this.compareFrame]) if (frame) this.drop(frame);
     this.primary = this.staged = this.compareFrame = null;
+    this.stagedAdvance = false;
   }
 
   private renderBoard(): void {
     const list = byId("boardList");
-    const seen = new Set<string>();
-    const items = this.variants.map((variant) => {
-      seen.add(variant.key);
-      const done = this.done.has(variant.key);
-      const item = create("li", "ws-card");
-      item.dataset.variant = variant.key;
-      item.dataset.done = String(done);
-      const head = create("div", "ws-card-head");
-      const open = create("button", "ws-card-title", this.titleOf(variant));
-      open.type = "button";
-      open.addEventListener("click", () => this.openVariant(variant.key));
-      const revisions = variant.views.reduce((sum, view) => sum + view.revisions.length, 0);
-      const meta = `${variant.views.length} ${variant.views.length === 1 ? "view" : "views"} · ${revisions} ${revisions === 1 ? "revision" : "revisions"}`;
-      head.append(open, create("span", "ws-card-meta", meta));
-      if (variant.views.some((view) => view.revisions.some((node) => this.writing.has(node.key)))) head.append(create("span", "ws-badge", "Agent writing"));
-      if (done) head.append(create("span", "ws-badge ws-done", "Done"));
-      const toggle = create("button", "ws-card-done", done ? "Resume" : "Mark done");
-      toggle.type = "button";
-      toggle.disabled = !this.doneAvailable;
-      toggle.setAttribute("aria-pressed", String(done));
-      toggle.addEventListener("click", () => this.handlers.onDone(variant.key, !done));
-      head.append(toggle);
-      item.append(head, this.thumbnail(variant));
-      return item;
-    });
-    for (const [key, frame] of this.thumbs) {
-      if (seen.has(key)) continue;
-      this.drop(frame);
+    const items = this.variants.map((variant) => this.card(variant).item);
+    for (const [key, card] of this.cards) {
+      if (this.variants.some((variant) => variant.key === key)) continue;
+      const frame = this.thumbs.get(key);
+      if (frame) this.drop(frame);
       this.thumbs.delete(key);
+      card.item.remove();
+      this.cards.delete(key);
     }
-    list.replaceChildren(...items);
+    // Moves only cards out of place; a moved card's preview reloads, an unmoved one does not.
+    items.forEach((item, index) => {
+      if (list.children[index] !== item) list.insertBefore(item, list.children[index] ?? null);
+    });
+    while (list.children.length > items.length) list.lastElementChild!.remove();
   }
 
-  private thumbnail(variant: VariantEntry): HTMLElement {
+  /** Updates a variant's card in place, so its preview and the focused control survive. */
+  private card(variant: VariantEntry): Card {
+    let card = this.cards.get(variant.key);
+    if (!card) {
+      const item = create("li", "ws-card");
+      item.dataset.variant = variant.key;
+      const head = create("div", "ws-card-head");
+      const open = create("button", "ws-card-title");
+      open.type = "button";
+      open.addEventListener("click", () => this.openVariant(variant.key));
+      const toggle = create("button", "ws-card-done");
+      toggle.type = "button";
+      toggle.addEventListener("click", () => this.handlers.onDone(variant.key, !this.done.has(variant.key)));
+      head.append(open, create("span", "ws-card-meta"), toggle);
+      const box = create("div", "ws-frame-box");
+      item.append(head, box);
+      card = { item, open, meta: head.children[1] as HTMLElement, writing: create("span", "ws-badge", "Agent writing"), done: create("span", "ws-badge ws-done", "Done"), toggle, box };
+      this.cards.set(variant.key, card);
+    }
+    const done = this.done.has(variant.key);
+    card.item.dataset.done = String(done);
+    setText(card.open, this.titleOf(variant));
+    const revisions = variant.views.reduce((sum, view) => sum + view.revisions.length, 0);
+    setText(card.meta, `${variant.views.length} ${variant.views.length === 1 ? "view" : "views"} · ${revisions} ${revisions === 1 ? "revision" : "revisions"}`);
+    const writing = variant.views.some((view) => view.revisions.some((node) => this.writing.has(node.key)));
+    for (const [badge, on] of [[card.writing, writing], [card.done, done]] as const) {
+      if (on && !badge.isConnected) card.toggle.before(badge);
+      else if (!on) badge.remove();
+    }
+    if (card.done.isConnected && card.writing.isConnected) card.done.before(card.writing);
+    setText(card.toggle, done ? "Resume" : "Mark done");
+    card.toggle.disabled = !this.doneAvailable;
+    card.toggle.setAttribute("aria-pressed", String(done));
+    this.thumbnail(variant, card.box);
+    return card;
+  }
+
+  private thumbnail(variant: VariantEntry, box: HTMLElement): void {
     const node = variant.views[0] && latestUsable(variant.views[0], this.pending);
     let frame = this.thumbs.get(variant.key);
-    const box = frame?.parentElement ?? create("div", "ws-frame-box");
     if (node && (!frame || signature(this.frameNodes.get(frame)) !== signature(node))) {
       if (frame) this.drop(frame);
       frame = this.place(box, node);
       this.thumbs.set(variant.key, frame);
     }
-    return box;
   }
 
   private clearBoard(): void {
     for (const frame of this.thumbs.values()) this.drop(frame);
     this.thumbs.clear();
+    for (const card of this.cards.values()) card.item.remove();
+    this.cards.clear();
   }
 
   private place(box: HTMLElement, node: VersionNode): HTMLIFrameElement {
@@ -514,6 +597,19 @@ export class WorkspaceView {
     const first = variant.views[0]?.latest;
     return variant.legacy && first ? titleOf(first) : variant.name;
   }
+}
+
+/** A view's tab name: its target, plus the draft when another view shares that target. */
+function viewName(variant: VariantEntry, view: ViewEntry): string {
+  return variant.views.some((other) => other !== view && other.target === view.target) ? `${view.target} (${view.draftId})` : view.target;
+}
+
+function viewOf(node: VersionNode): string {
+  return `${node.target}/${node.id}`;
+}
+
+function setText(element: HTMLElement, text: string): void {
+  if (element.textContent !== text) element.textContent = text;
 }
 
 function latestUsable(view: ViewEntry, pending: ReadonlySet<string>): VersionNode | undefined {
