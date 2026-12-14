@@ -47,13 +47,9 @@ Code under `src/canvas/graph` and `src/canvas/layout.ts` takes plain data and re
 
 ## Refreshing the README screenshots
 
-The screenshots come from [`docs/demo/quayside`](demo/quayside), a fictional project with drafts only: one deployments screen with a baseline, two directions and a follow-up. Render it from a copy, so `shots/` stays out of the repository:
+Use the [Quayside demo](demo/quayside), not a real project or chat. From the repository root, run `bin/design-studio canvas --dir docs/demo/quayside --port 0 --no-channel`. Capture the page viewport without the browser address bar.
 
-```bash
-cp -R docs/demo/quayside /tmp/quayside
-bin/design-studio shot --all /tmp/quayside
-cp /tmp/quayside/shots/sheet-dark-1440x900.png docs/images/sheet-dark.png
-bin/design-studio canvas --dir /tmp/quayside
-```
+- **`docs/images/variants-board.png`:** open the printed local address, choose Light and Desktop, and click Variants. Use a 1210 × 405 viewport so the four cards fill the frame. Wait until all four thumbnails show the deployments screen.
+- **`docs/images/variant-editor.png`:** open Timeline from the board. Use a 1320 × 720 viewport and the canvas query parameters `theme=dark&w=1120&h=560`. Select v2, with Chat and Compare closed. Check that the failure reason is legible and both revisions are visible.
 
-Then screenshot the canvas URL it prints at 1920x1360 into `docs/images/canvas.png`, and stop the canvas with the `kill` command it prints.
+Inspect the saved PNGs before updating the README. Stop the demo server with the `kill` command it prints.
