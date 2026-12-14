@@ -36,4 +36,4 @@ Drafts are HTML files in `.design/` in your project. Commit them to share the de
 - [DeepSeek Harness](docs/deepseek-harness.md): use Design Studio outside Claude Code.
 - [Development](docs/development.md) and [testing notes](docs/testing.md): how the plugin works and how to contribute.
 
-[MIT License](LICENSE). The draft design guidance is adapted from [taste-skill](https://github.com/leonxlnx/taste-skill); see [third-party notices](THIRD_PARTY_NOTICES.md). Not affiliated with Superdesign.
+Created by [Mariusz Rakus](https://github.com/kolezka). [MIT License](LICENSE).

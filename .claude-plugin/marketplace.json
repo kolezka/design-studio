@@ -2,7 +2,7 @@
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "design-studio-local",
   "description": "Local marketplace for the design-studio plugin",
-  "owner": { "name": "kolezka" },
+  "owner": { "name": "Mariusz Rakus" },
   "plugins": [
     {
       "name": "design-studio",
