@@ -36,4 +36,4 @@ Drafts are HTML files in `.design/` in your project. Commit them to share the de
 - [DeepSeek Harness](docs/deepseek-harness.md): use Design Studio outside Claude Code.
 - [Development](docs/development.md) and [testing notes](docs/testing.md): how the plugin works and how to contribute.
 
-Created by [Mariusz Rakus](https://github.com/kolezka). [MIT License](LICENSE).
+Created by [Mariusz Rakus](https://raqz.pl). [MIT License](LICENSE).

@@ -5,7 +5,7 @@
   "description": "Design and redesign UI as HTML drafts written by the current model, compared on a local canvas. No external design service.",
   "license": "SEE LICENSE IN LICENSE",
   "keywords": ["design", "ui", "mockups", "redesign", "variants", "canvas"],
-  "author": { "name": "Mariusz Rakus", "url": "https://github.com/kolezka" },
+  "author": { "name": "Mariusz Rakus", "url": "https://raqz.pl" },
   "homepage": "https://github.com/kolezka/design-studio",
   "repository": "https://github.com/kolezka/design-studio",
   "mcpServers": {
