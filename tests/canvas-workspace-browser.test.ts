@@ -424,13 +424,13 @@ const STAGE_HARNESS = `(() => {
     __readies[event.data.nonce] = (__readies[event.data.nonce] ?? 0) + 1;
     const staged = [...document.querySelectorAll('#primaryBox iframe.staged')].find((f) => f.contentWindow === event.source);
     if (!staged) return false;
-    __held.push({ data: event.data, source: event.source, nonce: staged.dataset.nonce });
+    __held.push({ data: event.data, source: event.source, ports: [...event.ports], nonce: staged.dataset.nonce });
     return true;
   };
   window.__release = (index, nonce) => {
     const held = __held[index];
     releasing = true;
-    try { window.dispatchEvent(new MessageEvent('message', { data: nonce ? { ...held.data, nonce } : held.data, source: held.source, origin: 'null' })); }
+    try { window.dispatchEvent(new MessageEvent('message', { data: nonce ? { ...held.data, nonce } : held.data, source: held.source, origin: 'null', ports: held.ports })); }
     finally { releasing = false; }
   };
   new MutationObserver((records) => { for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLIFrameElement) { __added.push(n.getAttribute('src').split('?')[0]); n.__loads = 0; n.addEventListener('load', () => n.__loads++); } })
@@ -563,16 +563,33 @@ async function rightClickShown() {
   await run("mouse", "up", "right");
 }
 
-test.skipIf(!enabled)("a staged document that reported ready while hidden and then navigated away is not shown on return", async () => {
+/** Staged v1 reports ready while hidden, then its frame gets a new document before the page is shown again. */
+async function navigatedAfterReady(mode: "blank" | "script") {
   await start(() => {
     draft("home", "s", { variant: "solo", versions: { v1: {}, v2: { parent: { draft: "s", version: 1 } } } }, [1, 2]);
-    // Leaves on request, after the bridge has reported ready.
-    writeFileSync(join(root, ".design", "drafts", "home", "s", "v1.html"), `<!doctype html><script>addEventListener("message", (e) => { if (e.data === "leave") location.replace("about:blank"); })</script><main style="min-height: 100vh">home s v1 leaver</main>`);
+    // Leaves on request, after the bridge has reported ready. The scripted target keeps the address's nonce.
+    writeFileSync(join(root, ".design", "drafts", "home", "s", "v1.html"), `<!doctype html><script>addEventListener("message", (e) => {
+      if (e.data === "blank") location.replace("about:blank");
+      if (e.data === "script") location.replace(location.href.replace("/home/s/v1.html", "/probe/p/v1.html"));
+    })</script><main style="min-height: 100vh">home s v1 leaver</main>`);
     writeFileSync(join(root, ".design", "drafts", "home", "s", "v2.html"), `<!doctype html><main style="min-height: 100vh">home s v2 kept</main>`);
+    // A benign replacement with its own bridge: it records what reaches it and reports on request.
+    draft("probe", "p", { variant: "probe", versions: { v1: {} } }, [1]);
+    writeFileSync(join(root, ".design", "drafts", "probe", "p", "v1.html"), `<!doctype html><script>const got = []; addEventListener("message", (e) => {
+      if (e.data === "report") parent.postMessage({ type: "probe-report", got }, "*");
+      else got.push({ type: e.data?.type ?? String(e.data), ports: e.ports.length });
+    })</script><main>probe replacement</main>`);
   }, "?static=1", true);
-  await until(`document.querySelector('#primaryLabel')?.textContent.includes('v2 · latest') && document.querySelector('#primaryBox iframe')?.dataset.ready === document.querySelector('#primaryBox iframe')?.dataset.nonce`, "solo v2 ready");
+  await until(`!!document.querySelector('.ws-card-title, #primaryBox iframe')`, "workspace");
+  if ((await evaluate(STATE)).title !== "solo") {
+    await click("#boardButton");
+    await until(`!!document.querySelector('.ws-card[data-variant="variant:solo"] .ws-card-title')`, "board");
+    await click(`.ws-card[data-variant="variant:solo"] .ws-card-title`);
+  }
+  await until(`document.querySelector('#variantTitle')?.textContent === 'solo' && document.querySelector('#primaryLabel')?.textContent.includes('v2 · latest') && document.querySelectorAll('#primaryBox iframe').length === 1 && document.querySelector('#primaryBox iframe').dataset.ready === document.querySelector('#primaryBox iframe').dataset.nonce`, "solo v2 ready");
   await click("#chatToggle");
   await evaluate(STAGE_HARNESS);
+  await evaluate(`(() => { const gate = __gate; window.__report = null; __gate = (e) => e.data?.type === 'probe-report' ? (__report = e.data.got, true) : gate(e); })()`);
   await click(`#revisionList .ws-revision[data-version="1"]`);
   await until(`__held.length === 1`, "v1 ready held");
   const loads = `document.querySelector('#primaryBox iframe.staged').__loads`;
@@ -580,15 +597,25 @@ test.skipIf(!enabled)("a staged document that reported ready while hidden and th
   await evaluate(`__release(0)`);
   // Its first load may come after ready (slow assets); only a later one is the navigation.
   await until(`${loads} === 1`, "first document loaded");
-  await evaluate(`document.querySelector('#primaryBox iframe.staged').contentWindow.postMessage('leave', '*')`);
+  await evaluate(`document.querySelector('#primaryBox iframe.staged').contentWindow.postMessage('${mode}', '*')`);
   await until(`${loads} === 2`, "staged frame navigated");
+  if (mode === "script") await until(`__held.length === 2`, "replacement announced ready itself");
   await evaluate(`__setHidden(false)`);
   await Bun.sleep(1000);
   const resumed = await evaluate(STAGED);
   expect(resumed.request).toContain("home/s (v2)");
   expect(resumed.label).toContain("Loading v1");
+  if (mode === "script") {
+    await evaluate(`document.querySelector('#primaryBox iframe.staged').contentWindow.postMessage('report', '*')`);
+    await until(`Array.isArray(__report)`, "probe report");
+    // The new document got no confirmation request and no port.
+    expect(await evaluate(`__report`)).toEqual([]);
+  }
   // The picture on show is v2's document: it answers a right-click with its own text.
   await rightClickShown();
   await until(`${REQUEST}.includes('Selected text: home s v2 kept')`, "v2 content selected");
   expect(await evaluate(REQUEST)).toContain("home/s (v2)");
-}, 60_000);
+}
+
+test.skipIf(!enabled)("a staged document that reported ready while hidden and then went blank is not shown on return", () => navigatedAfterReady("blank"), 60_000);
+test.skipIf(!enabled)("a staged document that reported ready while hidden and was replaced by a scripted page is not shown on return", () => navigatedAfterReady("script"), 60_000);

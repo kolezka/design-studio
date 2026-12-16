@@ -486,9 +486,12 @@ export class CanvasApp {
   // ---- messages from drafts
 
   private receive(event: MessageEvent): void {
+    // Only a staged workspace frame's ready keeps its port; every other one is closed unused.
+    const port = event.ports[0];
+    if (event.origin !== SANDBOXED_ORIGIN || !event.source || this.history) port?.close();
     if (event.origin !== SANDBOXED_ORIGIN || !event.source) return;
     if (!this.history) {
-      this.receiveInWorkspace(event.source, event.data);
+      this.receiveInWorkspace(event.source, event.data, port);
       return;
     }
     const stagedKey = this.graph.stagedKeyOf(event.source);
@@ -521,15 +524,16 @@ export class CanvasApp {
     this.showRequest();
   }
 
-  private receiveInWorkspace(source: MessageEventSource, data: unknown): void {
+  private receiveInWorkspace(source: MessageEventSource, data: unknown, port?: MessagePort): void {
     const staged = this.workspace.stagedFrom(source);
     if (staged) {
-      if (readDraftMessage(data, staged.dataset.nonce)?.kind !== "ready") return;
+      if (readDraftMessage(data, staged.dataset.nonce)?.kind !== "ready") return port?.close();
       staged.dataset.ready = staged.dataset.nonce;
       this.previews.applyTheme(staged);
-      this.workspace.commit(staged);
+      this.workspace.commit(staged, port);
       return;
     }
+    port?.close();
     const sender = this.workspace.previewBehind(source);
     if (!sender) return;
     const { frame } = sender;

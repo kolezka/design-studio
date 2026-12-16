@@ -17,14 +17,12 @@ const nonce = new URLSearchParams(location.search).get(NONCE_PARAM);
 const highlighter = new Highlighter();
 const boxDrag = new BoxDrag();
 let selecting = false;
-/** This document has reported ready to the canvas. */
-let announced = false;
 /** False after a pointer press, so the focus it causes is not reported a second time. */
 let focusCameFromKeyboard = true;
 
 // A sandboxed draft cannot name its parent's origin, and the canvas checks the nonce.
-function post(message: ReadyMessage | SelectionMessage): void {
-  window.parent.postMessage(message, "*");
+function post(message: ReadyMessage | SelectionMessage, transfer: Transferable[] = []): void {
+  window.parent.postMessage(message, "*", transfer);
 }
 
 function textOf(element: Element): string {
@@ -73,10 +71,7 @@ function reportBox(elements: Element[]): void {
 window.addEventListener("message", (event) => {
   if (event.source !== window.parent || !isRecord(event.data)) return;
   const { type, enabled, x, y, theme } = event.data;
-  if (type === MESSAGE.ready && announced && event.data.nonce === nonce && event.ports[0]) {
-    // The canvas checks that this document, not a later one in the same frame, is the one that reported ready.
-    event.ports[0].postMessage({ type: MESSAGE.ready, nonce });
-  } else if (type === MESSAGE.theme && (theme === "light" || theme === "dark")) {
+  if (type === MESSAGE.theme && (theme === "light" || theme === "dark")) {
     applyTheme(theme);
   } else if (type === MESSAGE.selectMode && typeof enabled === "boolean") {
     selecting = enabled;
@@ -113,8 +108,12 @@ function announceReady(): void {
       second = requestAnimationFrame(() => {
         if (document.hidden) return;
         document.removeEventListener("visibilitychange", arm);
-        announced = true;
-        post({ type: MESSAGE.ready, nonce });
+        // The port stays with this document: a later document in the same frame cannot answer on it.
+        const channel = new MessageChannel();
+        channel.port1.onmessage = (event) => {
+          if (isRecord(event.data) && event.data.type === MESSAGE.ready) channel.port1.postMessage({ type: MESSAGE.ready, nonce, id: event.data.id });
+        };
+        post({ type: MESSAGE.ready, nonce }, [channel.port2]);
       });
     });
   };

@@ -67,6 +67,8 @@ export class WorkspaceView {
   private stagedAdvance = false;
   /** The staged frame reported ready while the page was hidden; it is shown on return. */
   private stagedReady: HTMLIFrameElement | null = null;
+  /** The channel that came with that ready: only the document that reported it holds the other end. */
+  private stagedPort: MessagePort | null = null;
   private stageTimer: ReturnType<typeof setTimeout> | undefined;
   /** Bumped on every deadline and cancellation, so a late timer callback cannot act. */
   private stageGeneration = 0;
@@ -189,11 +191,14 @@ export class WorkspaceView {
     return this.staged && this.staged.contentWindow === source ? this.staged : null;
   }
 
-  commit(frame: HTMLIFrameElement): void {
+  commit(frame: HTMLIFrameElement, port?: MessagePort): void {
+    if (this.staged !== frame || !document.hidden) port?.close();
     if (this.staged !== frame) return;
     // A hidden page cannot show the swap, so it cannot change what requests are about yet.
     if (document.hidden) {
+      this.stagedPort?.close();
       this.stagedReady = frame;
+      this.stagedPort = port ?? null;
       return;
     }
     const old = this.primary;
@@ -504,18 +509,19 @@ export class WorkspaceView {
         this.render();
       }, SWAP_TIMEOUT_MS);
     };
-    // The frame may have navigated since it reported ready: only the document that said so can confirm it.
+    // The frame may have navigated since it reported ready: ask over the port that came with
+    // that ready, which a later document in the frame cannot answer. The id drops replies from before a re-hide.
     const confirm = () => {
+      const port = this.stagedPort;
+      if (!port) return;
       const generation = this.stageGeneration;
       const nonce = frame.dataset.nonce;
-      const channel = new MessageChannel();
-      channel.port1.onmessage = (event) => {
-        channel.port1.close();
-        if (generation !== this.stageGeneration || !current() || document.hidden || this.stagedReady !== frame) return;
-        if (!isRecord(event.data) || event.data.type !== MESSAGE.ready || !nonce || event.data.nonce !== nonce || frame.dataset.nonce !== nonce) return;
+      port.onmessage = (event) => {
+        if (generation !== this.stageGeneration || this.stagedPort !== port || !current() || document.hidden || this.stagedReady !== frame) return;
+        if (!isRecord(event.data) || event.data.type !== MESSAGE.ready || event.data.id !== generation || !nonce || event.data.nonce !== nonce) return;
         this.commit(frame);
       };
-      frame.contentWindow?.postMessage({ type: MESSAGE.ready, nonce }, "*", [channel.port2]);
+      port.postMessage({ type: MESSAGE.ready, id: generation });
     };
     const onVisibility = () => {
       if (!current()) return this.cancelStage();
@@ -543,6 +549,8 @@ export class WorkspaceView {
     this.stageTimer = undefined;
     this.stageGeneration++;
     this.stagedReady = null;
+    this.stagedPort?.close();
+    this.stagedPort = null;
     if (this.stageListener) document.removeEventListener("visibilitychange", this.stageListener);
     this.stageListener = null;
   }

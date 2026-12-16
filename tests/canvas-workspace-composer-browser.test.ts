@@ -316,12 +316,12 @@ const holdStaged = `(() => {
   window.__gate = (event) => {
     if (releasing || event.data?.type !== 'design-studio:ready') return false;
     if (![...document.querySelectorAll('#primaryBox iframe.staged')].some((f) => f.contentWindow === event.source)) return false;
-    __held.push({ data: event.data, source: event.source });
+    __held.push({ data: event.data, source: event.source, ports: [...event.ports] });
     return true;
   };
   window.__release = (index) => {
     releasing = true;
-    try { window.dispatchEvent(new MessageEvent('message', { data: __held[index].data, source: __held[index].source, origin: 'null' })); }
+    try { window.dispatchEvent(new MessageEvent('message', { data: __held[index].data, source: __held[index].source, origin: 'null', ports: __held[index].ports })); }
     finally { releasing = false; }
   };
 })()`;
