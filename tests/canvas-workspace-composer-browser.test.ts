@@ -111,18 +111,30 @@ browserTest("a same-view live advance moves unsent text to the shown revision; n
   expect((await evaluate(composer)).description).toBe("A note for the older revision");
 }, 30_000);
 
+// Intercept only prompt POSTs and the clipboard; keep the real app, live updates and preview commits.
+const intercept = `(() => {
+  const fetch = window.fetch;
+  window.promptCalls = [];
+  window.fetch = (path, init) => path === 'api/prompt' && init?.method === 'POST'
+    ? new Promise((resolve) => promptCalls.push({ request: JSON.parse(init.body), resolve }))
+    : fetch(path, init);
+  window.settlePrompt = (index, ok) => promptCalls[index].resolve(Response.json(
+    ok ? {ok: true, transport: 'dsh'} : {ok: false, error: 'Test delivery failure'}, {status: ok ? 200 : 503}));
+  window.copiedTexts = [];
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { copiedTexts.push(text); } } });
+})()`;
+
+/** Clicks Copy and returns exactly what it wrote to the clipboard. */
+async function copyRequest() {
+  const before = await evaluate(`copiedTexts.length`);
+  await click("#copy");
+  await until(`copiedTexts.length === ${before + 1}`);
+  return evaluate(`copiedTexts.at(-1)`);
+}
+
 browserTest("a fork draft survives a live advance and Retry uses the captured revision and intent", async () => {
   await start();
-  // Intercept only prompt POSTs; keep the real app, live updates and preview commits.
-  await evaluate(`(() => {
-    const fetch = window.fetch;
-    window.promptCalls = [];
-    window.fetch = (path, init) => path === 'api/prompt' && init?.method === 'POST'
-      ? new Promise((resolve) => promptCalls.push({ request: JSON.parse(init.body), resolve }))
-      : fetch(path, init);
-    window.settlePrompt = (index, ok) => promptCalls[index].resolve(Response.json(
-      ok ? {ok: true, transport: 'dsh'} : {ok: false, error: 'Test delivery failure'}, {status: ok ? 200 : 503}));
-  })()`);
+  await evaluate(intercept);
   await click("#forkVariant");
   await type("Make a quieter fork");
   expect(await evaluate(composer)).toMatchObject({ description: "Make a quieter fork", request: expect.stringContaining("fork design draft home/alpha (v1)") });
@@ -136,7 +148,8 @@ browserTest("a fork draft survives a live advance and Retry uses the captured re
   await click("#dark");
   expect(await evaluate(composer)).toMatchObject({ description: "Make a quieter fork", request: expect.stringContaining("fork design draft home/alpha (v2)") });
   expect(await evaluate(firstLine)).toBe("Canvas preview: 390x844, dark");
-  const copied = (await evaluate(composer)).request;
+  const copied = await copyRequest();
+  expect(copied).toBe((await evaluate(composer)).request);
 
   await click("#send");
   await until(`window.promptCalls.length === 1`);
@@ -182,6 +195,77 @@ browserTest("a fork draft survives a live advance and Retry uses the captured re
   expect(project.text).toStartWith("Canvas preview: 768x1024, light\n");
   expect(project.text).not.toContain("home/alpha");
 }, 30_000);
+
+browserTest("Retry after navigating away resends the original POST; Copy keeps an over-limit request that is refused without Retry", async () => {
+  await start();
+  await evaluate(intercept);
+  await type("Tighten the spacing");
+  const copied = await copyRequest();
+  await click("#send");
+  await until(`window.promptCalls.length === 1`);
+  const sent = await evaluate(`promptCalls[0].request`);
+  expect(sent.text).toBe(copied);
+  await evaluate(`settlePrompt(0, false)`);
+  await until(`document.querySelector('.chat-message')?.dataset.delivery === 'failed'`);
+  // A delivery failure can succeed later, so it offers Retry.
+  expect(await evaluate(`document.querySelector('.chat-message .chat-retry')?.hidden`)).toBe(false);
+  await click('#viewTabs a:nth-child(2)');
+  await shown("settings", 1);
+  await click("#phone");
+  await click(".chat-retry");
+  await until(`window.promptCalls.length === 2`);
+  expect(await evaluate(`promptCalls[1].request`)).toEqual(sent);
+  expect(sent).toEqual({ id: sent.id, context: { target: "home", draft: "alpha", version: 1 }, text: copied });
+  await evaluate(`settlePrompt(1, true)`);
+  await until(`document.querySelector('.chat-message')?.dataset.delivery === 'sent'`);
+
+  // The 8000 limit counts the whole composed request, generated line included.
+  const fill = (length: number) => evaluate(`(() => {
+    const d = document.querySelector('#description');
+    d.value = 'x'; d.dispatchEvent(new Event('input'));
+    const overhead = document.querySelector('#request').value.length - 1;
+    d.value = 'x'.repeat(${length} - overhead); d.dispatchEvent(new Event('input'));
+    return document.querySelector('#request').value.length;
+  })()`);
+  expect(await fill(8000)).toBe(8000);
+  await click("#send");
+  await until(`window.promptCalls.length === 3`);
+  expect((await evaluate(`promptCalls[2].request`)).text).toHaveLength(8000);
+  await evaluate(`settlePrompt(2, true)`);
+  await until(`document.querySelectorAll('.chat-message')[1]?.dataset.delivery === 'sent'`);
+
+  expect(await fill(8001)).toBe(8001);
+  const description = (await evaluate(composer)).description;
+  expect(await copyRequest()).toHaveLength(8001);
+  await click("#send");
+  await until(`document.querySelectorAll('.chat-message')[2]?.dataset.delivery === 'failed'`);
+  const refused = await evaluate(`(() => {
+    const item = document.querySelectorAll('.chat-message')[2];
+    const retry = item.querySelector('.chat-retry');
+    return { label: item.querySelector('.chat-delivery').textContent, retry: !!retry && !retry.hidden };
+  })()`);
+  expect(refused).toEqual({ label: "Not sent: The request is 8001 characters; the limit is 8000. Shorten the message.", retry: false });
+  expect(await evaluate(`promptCalls.length`)).toBe(3);
+  expect((await evaluate(composer)).description).toBe(description);
+  expect(await evaluate(`document.querySelector('#description').readOnly || document.querySelector('#description').disabled`)).toBe(false);
+  expect(await copyRequest()).toHaveLength(8001);
+}, 60_000);
+
+browserTest("the preview size is a whole number at bootstrap, so the frame, address and hint agree", async () => {
+  for (const [query, size] of [["&w=1000&h=700", "1000x700"], ["&w=1000.6&h=700.4", "1001x700"]] as const) {
+    await start(false, query);
+    expect(await evaluate(firstLine)).toBe(`Canvas preview: ${size}, light`);
+    const [width, height] = size.split("x");
+    expect(await evaluate(`(() => { const q = new URLSearchParams(location.search); return q.get('w') + 'x' + q.get('h'); })()`)).toBe(size);
+    expect(await evaluate(`${current}.style.width + 'x' + ${current}.style.height`)).toBe(`${width}pxx${height}px`);
+    if (browser) Bun.spawnSync([browser, "--session", session, "close"], { stdout: "ignore", stderr: "ignore" });
+    server?.kill();
+    await server?.exited;
+    server = undefined;
+    rmSync(root, { recursive: true, force: true });
+    root = "";
+  }
+}, 60_000);
 
 browserTest("an embedded canvas that follows the system theme updates the request without losing the text", async () => {
   await start(false, "&theme=auto");

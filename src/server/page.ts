@@ -47,7 +47,8 @@ export function renderCanvasPage(page: CanvasPage): string {
 }
 
 function previewSize(requested: unknown, fallback: number, maximum: number): number {
-  return Math.min(maximum, Math.max(PREVIEW_LIMITS.minimum, Number(requested) || fallback));
+  // Whole CSS pixels, so the frame, the address and the prompt hint name the same size.
+  return Math.min(maximum, Math.max(PREVIEW_LIMITS.minimum, Math.round(Number(requested)) || fallback));
 }
 
 /** JSON that is safe inside a `<script>`: it cannot close the tag or end a line early. */

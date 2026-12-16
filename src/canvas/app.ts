@@ -13,7 +13,7 @@ import { withPending } from "./graph/pending";
 import type { VersionNode } from "./graph/types";
 import { versionKey } from "./graph/types";
 import { Header } from "./header";
-import { Inspector } from "./inspector";
+import { Inspector, type Refusal } from "./inspector";
 import { followDrafts } from "./live-updates";
 import { Previews, selectAtPagePoint, setSelectMode } from "./previews";
 import { readDraftMessage, type Selection } from "./request";
@@ -321,11 +321,12 @@ export class CanvasApp {
   }
 
   /** Builds the prompt from what was captured at Send, so a retry repeats the same action. */
-  private async sendPrompt(description: string, id: string, captured: Captured): Promise<string | null> {
+  private async sendPrompt(description: string, id: string, captured: Captured): Promise<string | Refusal | null> {
     const prompt = buildPrompt(captured, description);
-    if (!prompt) return "Open a view of the variant first.";
+    // Neither can succeed on another attempt with the same captured request, so neither offers Retry.
+    if (!prompt) return { refused: "Open a view of the variant first." };
     // Copy keeps the whole text; only sending is refused, as the server would refuse it.
-    if (prompt.text.length > MAX_PROMPT) return `The request is ${prompt.text.length} characters; the limit is ${MAX_PROMPT}. Shorten the message.`;
+    if (prompt.text.length > MAX_PROMPT) return { refused: `The request is ${prompt.text.length} characters; the limit is ${MAX_PROMPT}. Shorten the message.` };
     const result = await this.session.send({ id, ...prompt });
     if (!result.ok) return result.error;
     this.inspector.setTransport(result.transport);

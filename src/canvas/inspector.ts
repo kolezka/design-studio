@@ -12,12 +12,17 @@ export interface CapturedContext {
   preview?: PreviewSettings;
 }
 
+/** A send that another attempt cannot fix, such as an over-limit request: shown without Retry. */
+export interface Refusal {
+  refused: string;
+}
+
 export interface InspectorHandlers {
   onDescribe(): void;
   onClose(): void;
   compose(description: string, context: CapturedContext): string;
-  /** Resolves with a delivery error, or null once the session has the message. */
-  onSend(description: string, id: string, context: CapturedContext): Promise<string | null>;
+  /** Resolves with a delivery error, a refusal, or null once the session has the message. */
+  onSend(description: string, id: string, context: CapturedContext): Promise<string | Refusal | null>;
   onDelivered?(context: CapturedContext): void;
 }
 
@@ -198,7 +203,11 @@ export class Inspector {
       mark(item, "sending");
       let error: string | null;
       try {
-        error = await this.handlers.onSend(text, id, context);
+        const result = await this.handlers.onSend(text, id, context);
+        if (result !== null && typeof result === "object") {
+          retry.remove();
+          error = result.refused;
+        } else error = result;
       } catch {
         error = "The message could not be sent.";
       }
