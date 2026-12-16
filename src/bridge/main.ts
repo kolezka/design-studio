@@ -17,6 +17,8 @@ const nonce = new URLSearchParams(location.search).get(NONCE_PARAM);
 const highlighter = new Highlighter();
 const boxDrag = new BoxDrag();
 let selecting = false;
+/** This document has reported ready to the canvas. */
+let announced = false;
 /** False after a pointer press, so the focus it causes is not reported a second time. */
 let focusCameFromKeyboard = true;
 
@@ -71,7 +73,10 @@ function reportBox(elements: Element[]): void {
 window.addEventListener("message", (event) => {
   if (event.source !== window.parent || !isRecord(event.data)) return;
   const { type, enabled, x, y, theme } = event.data;
-  if (type === MESSAGE.theme && (theme === "light" || theme === "dark")) {
+  if (type === MESSAGE.ready && announced && event.data.nonce === nonce && event.ports[0]) {
+    // The canvas checks that this document, not a later one in the same frame, is the one that reported ready.
+    event.ports[0].postMessage({ type: MESSAGE.ready, nonce });
+  } else if (type === MESSAGE.theme && (theme === "light" || theme === "dark")) {
     applyTheme(theme);
   } else if (type === MESSAGE.selectMode && typeof enabled === "boolean") {
     selecting = enabled;
@@ -108,6 +113,7 @@ function announceReady(): void {
       second = requestAnimationFrame(() => {
         if (document.hidden) return;
         document.removeEventListener("visibilitychange", arm);
+        announced = true;
         post({ type: MESSAGE.ready, nonce });
       });
     });

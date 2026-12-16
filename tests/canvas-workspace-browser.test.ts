@@ -433,7 +433,7 @@ const STAGE_HARNESS = `(() => {
     try { window.dispatchEvent(new MessageEvent('message', { data: nonce ? { ...held.data, nonce } : held.data, source: held.source, origin: 'null' })); }
     finally { releasing = false; }
   };
-  new MutationObserver((records) => { for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLIFrameElement) __added.push(n.getAttribute('src').split('?')[0]); })
+  new MutationObserver((records) => { for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLIFrameElement) { __added.push(n.getAttribute('src').split('?')[0]); n.__loads = 0; n.addEventListener('load', () => n.__loads++); } })
     .observe(document.querySelector('#primaryBox'), { childList: true });
 })()`;
 const STAGED = `(() => {
@@ -477,6 +477,7 @@ test.skipIf(!enabled)("a staged replacement waits while hidden, retries once in 
   expect(hidden.nonce).toBe(v2.nonce);
   expect(hidden.label).not.toContain("failed");
   await evaluate(`__setHidden(false)`);
+  await until(`${REQUEST}.includes('home/s (v2)')`, "v2 shown on return");
   const resumed = await evaluate(STAGED);
   expect(resumed.request).toContain("home/s (v2)");
   expect(resumed.frames).toEqual(["./d/home/s/v2.html"]);
@@ -501,11 +502,18 @@ test.skipIf(!enabled)("a staged replacement waits while hidden, retries once in 
   // A hidden expiry does not spend the retry; the fresh deadline after return does.
   const retryTimer = late.timer;
   await evaluate(`__setHidden(true)`);
+  expect(await evaluate(`__timers[${retryTimer}].live`)).toBe(false);
   await evaluate(`__fire(${retryTimer})`);
   await evaluate(`__setHidden(false)`);
   const returned = await evaluate(STAGED);
   expect(returned.nonce).toBe(retry.nonce);
   expect(returned.timer).toBeGreaterThan(retryTimer);
+  // The pre-hide timer, fired late against the same staged frame, is not the fresh deadline.
+  await evaluate(`__fire(${retryTimer})`);
+  const stale = await evaluate(STAGED);
+  expect({ nonce: stale.nonce, request: stale.request, label: stale.label, frames: stale.frames }).toEqual({ nonce: returned.nonce, request: returned.request, label: returned.label, frames: returned.frames });
+  expect(stale.label).not.toContain("failed");
+  expect(stale.request).toContain("home/s (v1)");
   await evaluate(`__fire(${returned.timer})`);
   const permanent = { ...(await evaluate(STAGED)), attempts: (await evaluate(`__added`)).filter((src: string) => src.endsWith("/v2.html")).length };
   expect(permanent.attempts).toBe(2);
@@ -545,4 +553,42 @@ test.skipIf(!enabled)("a staged replacement waits while hidden, retries once in 
   expect((await evaluate(STAGED)).frames).toEqual(["./d/settings/s/v1.html"]);
   // The bridge announced each load at most once.
   expect(Object.values(await evaluate(`__readies`)).every((count) => count === 1)).toBe(true);
+}, 60_000);
+
+async function rightClickShown() {
+  // The box, not the scaled frame: the frame's own rectangle can start off screen.
+  const point = await evaluate(`(() => { const r = document.querySelector('#primaryBox').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + Math.min(r.height, innerHeight - r.top) / 2) }; })()`);
+  await run("mouse", "move", String(point.x), String(point.y));
+  await run("mouse", "down", "right");
+  await run("mouse", "up", "right");
+}
+
+test.skipIf(!enabled)("a staged document that reported ready while hidden and then navigated away is not shown on return", async () => {
+  await start(() => {
+    draft("home", "s", { variant: "solo", versions: { v1: {}, v2: { parent: { draft: "s", version: 1 } } } }, [1, 2]);
+    // Leaves on request, after the bridge has reported ready.
+    writeFileSync(join(root, ".design", "drafts", "home", "s", "v1.html"), `<!doctype html><script>addEventListener("message", (e) => { if (e.data === "leave") location.replace("about:blank"); })</script><main style="min-height: 100vh">home s v1 leaver</main>`);
+    writeFileSync(join(root, ".design", "drafts", "home", "s", "v2.html"), `<!doctype html><main style="min-height: 100vh">home s v2 kept</main>`);
+  }, "?static=1", true);
+  await until(`document.querySelector('#primaryLabel')?.textContent.includes('v2 · latest') && document.querySelector('#primaryBox iframe')?.dataset.ready === document.querySelector('#primaryBox iframe')?.dataset.nonce`, "solo v2 ready");
+  await click("#chatToggle");
+  await evaluate(STAGE_HARNESS);
+  await click(`#revisionList .ws-revision[data-version="1"]`);
+  await until(`__held.length === 1`, "v1 ready held");
+  const loads = `document.querySelector('#primaryBox iframe.staged').__loads`;
+  await evaluate(`__setHidden(true)`);
+  await evaluate(`__release(0)`);
+  // Its first load may come after ready (slow assets); only a later one is the navigation.
+  await until(`${loads} === 1`, "first document loaded");
+  await evaluate(`document.querySelector('#primaryBox iframe.staged').contentWindow.postMessage('leave', '*')`);
+  await until(`${loads} === 2`, "staged frame navigated");
+  await evaluate(`__setHidden(false)`);
+  await Bun.sleep(1000);
+  const resumed = await evaluate(STAGED);
+  expect(resumed.request).toContain("home/s (v2)");
+  expect(resumed.label).toContain("Loading v1");
+  // The picture on show is v2's document: it answers a right-click with its own text.
+  await rightClickShown();
+  await until(`${REQUEST}.includes('Selected text: home s v2 kept')`, "v2 content selected");
+  expect(await evaluate(REQUEST)).toContain("home/s (v2)");
 }, 60_000);

@@ -4,6 +4,8 @@ import type { PreviewSize } from "../card";
 import { titleOf } from "../card";
 import { byId, create, onClick } from "../dom";
 import type { WritingDraft } from "../../shared/activity";
+import { isRecord } from "../../shared/guards";
+import { MESSAGE } from "../../shared/protocol";
 import type { VersionNode } from "../graph/types";
 import { versionKey } from "../graph/types";
 import type { Intent } from "./actions";
@@ -502,13 +504,27 @@ export class WorkspaceView {
         this.render();
       }, SWAP_TIMEOUT_MS);
     };
+    // The frame may have navigated since it reported ready: only the document that said so can confirm it.
+    const confirm = () => {
+      const generation = this.stageGeneration;
+      const nonce = frame.dataset.nonce;
+      const channel = new MessageChannel();
+      channel.port1.onmessage = (event) => {
+        channel.port1.close();
+        if (generation !== this.stageGeneration || !current() || document.hidden || this.stagedReady !== frame) return;
+        if (!isRecord(event.data) || event.data.type !== MESSAGE.ready || !nonce || event.data.nonce !== nonce || frame.dataset.nonce !== nonce) return;
+        this.commit(frame);
+      };
+      frame.contentWindow?.postMessage({ type: MESSAGE.ready, nonce }, "*", [channel.port2]);
+    };
     const onVisibility = () => {
       if (!current()) return this.cancelStage();
       clearTimeout(this.stageTimer);
       this.stageGeneration++;
       if (document.hidden) return;
-      if (this.stagedReady === frame) this.commit(frame);
-      else arm();
+      // A fresh deadline either way: an unconfirmed ready counts as no ready.
+      arm();
+      if (this.stagedReady === frame) confirm();
     };
     document.addEventListener("visibilitychange", onVisibility);
     this.stageListener = onVisibility;
