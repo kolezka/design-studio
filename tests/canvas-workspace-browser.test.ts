@@ -6,7 +6,10 @@ import { join } from "node:path";
 const canvas = join(import.meta.dir, "..", "bin", "design-studio");
 const browser = Bun.which("agent-browser");
 const chrome = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", Bun.which("google-chrome"), Bun.which("chromium")].find((p) => p && existsSync(p));
-const session = `canvas-workspace-${process.pid}`;
+// A new session per start(), as in the composer test: a reused name can leave eval on a stale page.
+let starts = 0;
+let session = `canvas-workspace-${process.pid}-${starts}`;
+let launch: string[] = [];
 let root = "";
 let stateDir = "";
 let server: ReturnType<typeof Bun.spawn> | undefined;
@@ -25,7 +28,9 @@ afterEach(async () => {
 });
 
 async function run(...args: string[]) {
-  const proc = Bun.spawn([browser!, "--session", session, ...args], { stdout: "pipe", stderr: "pipe" });
+  const flags = launch;
+  launch = [];
+  const proc = Bun.spawn([browser!, "--session", session, ...flags, ...args], { stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   if (code) throw new Error(`agent-browser ${args[0]}: ${err} ${out}`);
   return out.trim();
@@ -33,8 +38,8 @@ async function run(...args: string[]) {
 async function evaluate(expression: string) {
   return JSON.parse(await run("eval", "--json", expression)).data.result;
 }
-async function until(expression: string, label: string) {
-  for (let i = 0; i < 80; i++) {
+async function until(expression: string, label: string, tries = 80) {
+  for (let i = 0; i < tries; i++) {
     // The page may be navigating; that reading is retried, not trusted.
     if (await evaluate(expression).catch(() => false)) return;
     await Bun.sleep(100);
@@ -57,9 +62,14 @@ function draft(target: string, id: string, meta: object, versions: number[]) {
   for (const version of versions) writeFileSync(join(dir, `v${version}.html`), `<!doctype html><h1>${target} ${id} v${version}</h1>`);
 }
 
-async function start(setup: () => Promise<void> | void, query = "") {
+async function start(setup: () => Promise<void> | void, query = "", gate = false) {
+  session = `canvas-workspace-${process.pid}-${++starts}`;
   root = mkdtempSync(join(tmpdir(), "canvas-workspace-"));
   mkdirSync(join(root, ".design", "drafts"), { recursive: true });
+  if (gate) {
+    writeFileSync(join(root, "gate.js"), GATE);
+    launch = ["--init-script", join(root, "gate.js")];
+  }
   await setup();
   stateDir = mkdtempSync(join(tmpdir(), "canvas-workspace-state-"));
   server = Bun.spawn(["bun", canvas, "canvas", "--port", "0"], {
@@ -270,7 +280,8 @@ test.skipIf(!enabled)("a staged preview binds the chat only once it is on show, 
   // v2 is only staged: the picture and the request both stay on v1.
   expect(await evaluate(`document.querySelector('#primaryLabel').textContent`)).toContain("Loading v2");
   expect(await evaluate(REQUEST)).toContain("home/s (v1)");
-  await until(`document.querySelector('#primaryLabel').textContent.includes('v2 failed to load')`, "failure reported");
+  // Two visible attempts of 5 s each, plus margin.
+  await until(`document.querySelector('#primaryLabel').textContent.includes('v2 failed to load')`, "failure reported", 130);
   expect(await evaluate(REQUEST)).toContain("home/s (v1)");
   expect(await evaluate(REQUEST)).not.toContain("(v2)");
   expect(await evaluate(`[...document.querySelectorAll('#primaryBox iframe')].map(f => f.getAttribute('src').split('?')[0])`)).toEqual(["./d/home/s/v1.html"]);
@@ -347,7 +358,7 @@ test.skipIf(!enabled)("a different view that fails to load never leaves the old 
   expect({ restore: loading.restore, select: loading.select, fork: loading.fork }).toEqual({ restore: false, select: false, fork: false });
   expect(loading.request).not.toContain("home/a");
   expect(loading.label).toContain("Loading settings v1");
-  await until(`document.querySelector('#primaryLabel').textContent.includes('settings v1 failed to load')`, "failure reported");
+  await until(`document.querySelector('#primaryLabel').textContent.includes('settings v1 failed to load')`, "failure reported", 130);
   const failed = await evaluate(SCOPE);
   expect(failed.frames).toEqual([]);
   expect({ restore: failed.restore, select: failed.select, fork: failed.fork }).toEqual({ restore: false, select: false, fork: false });
@@ -388,4 +399,150 @@ test.skipIf(!enabled)("a background offer clears only when its view is shown, no
   await click(`#viewTabs a[data-view="settings/a"]`);
   await until(`document.querySelector('#primaryLabel').textContent.includes('v2 · latest')`, "settings v2 shown");
   await until(`document.querySelector('#viewChange').hidden`, "offer dismissed");
+}, 60_000);
+
+/**
+ * Holds every ready message from a staged editor frame at the parent, simulates page visibility,
+ * and captures only the 5000 ms staged deadline so the test fires it, live or already cleared.
+ * Ready messages are counted per nonce before holding, to catch a duplicate signal.
+ */
+// Registered before the app's own message listener, so a test can hold a message the app has not seen.
+const GATE = `if (window.top === window) window.addEventListener('message', (e) => { if (window.__gate?.(e)) e.stopImmediatePropagation(); }, true);`;
+
+const STAGE_HARNESS = `(() => {
+  window.__held = []; window.__timers = []; window.__readies = {}; window.__added = [];
+  let hidden = false, releasing = false;
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => hidden ? 'hidden' : 'visible' });
+  window.__setHidden = (on) => { hidden = on; document.dispatchEvent(new Event('visibilitychange')); };
+  const realSet = window.setTimeout, realClear = window.clearTimeout;
+  window.setTimeout = (fn, ms, ...rest) => ms === 5000 ? -__timers.push({ fn, live: true }) : realSet(fn, ms, ...rest);
+  window.clearTimeout = (id) => { if (typeof id === 'number' && id < 0) { if (__timers[-id - 1]) __timers[-id - 1].live = false; } else realClear(id); };
+  window.__fire = (index) => __timers[index].fn();
+  window.__gate = (event) => {
+    if (releasing || event.data?.type !== 'design-studio:ready') return false;
+    __readies[event.data.nonce] = (__readies[event.data.nonce] ?? 0) + 1;
+    const staged = [...document.querySelectorAll('#primaryBox iframe.staged')].find((f) => f.contentWindow === event.source);
+    if (!staged) return false;
+    __held.push({ data: event.data, source: event.source, nonce: staged.dataset.nonce });
+    return true;
+  };
+  window.__release = (index, nonce) => {
+    const held = __held[index];
+    releasing = true;
+    try { window.dispatchEvent(new MessageEvent('message', { data: nonce ? { ...held.data, nonce } : held.data, source: held.source, origin: 'null' })); }
+    finally { releasing = false; }
+  };
+  new MutationObserver((records) => { for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLIFrameElement) __added.push(n.getAttribute('src').split('?')[0]); })
+    .observe(document.querySelector('#primaryBox'), { childList: true });
+})()`;
+const STAGED = `(() => {
+  const f = document.querySelector('#primaryBox iframe.staged');
+  return {
+    nonce: f?.dataset.nonce,
+    src: f?.getAttribute('src').split('?')[0],
+    timer: __timers.length - 1,
+    held: __held.length,
+    label: document.querySelector('#primaryLabel').textContent,
+    request: document.querySelector('#request').value,
+    frames: [...document.querySelectorAll('#primaryBox iframe:not(.staged)')].map((x) => x.getAttribute('src').split('?')[0]),
+  };
+})()`;
+
+test.skipIf(!enabled)("a staged replacement waits while hidden, retries once in a new frame and ignores late callbacks", async () => {
+  await start(() => {
+    draft("home", "s", { variant: "solo", versions: { v1: {}, v2: { parent: { draft: "s", version: 1 } } } }, [1, 2]);
+    draft("settings", "s", { variant: "solo", versions: { v1: {} } }, [1]);
+  }, "", true);
+  await until(`document.querySelector('#primaryLabel')?.textContent.includes('v2 · latest') && document.querySelectorAll('#primaryBox iframe').length === 1`, "solo v2");
+  await click("#chatToggle");
+  await evaluate(STAGE_HARNESS);
+  const pick = async (version: number) => {
+    const held = (await evaluate(STAGED)).held;
+    await click(`#revisionList .ws-revision[data-version="${version}"]`);
+    await until(`__held.length === ${held + 1}`, `v${version} ready held`);
+    return evaluate(STAGED);
+  };
+  const v1 = await pick(1);
+  await evaluate(`__release(${v1.held - 1})`);
+  await until(`${REQUEST}.includes('home/s (v1)') && document.querySelectorAll('#primaryBox iframe').length === 1`, "v1 committed");
+
+  // Ready while hidden, and a deadline that expires while hidden: neither swaps nor fails.
+  const v2 = await pick(2);
+  await evaluate(`__setHidden(true)`);
+  await evaluate(`__release(${v2.held - 1})`);
+  await evaluate(`__fire(${v2.timer})`);
+  const hidden = await evaluate(STAGED);
+  expect(hidden.request).toContain("home/s (v1)");
+  expect(hidden.nonce).toBe(v2.nonce);
+  expect(hidden.label).not.toContain("failed");
+  await evaluate(`__setHidden(false)`);
+  const resumed = await evaluate(STAGED);
+  expect(resumed.request).toContain("home/s (v2)");
+  expect(resumed.frames).toEqual(["./d/home/s/v2.html"]);
+
+  // First visible timeout: the same revision again, in a different frame.
+  await pick(1).then((back) => evaluate(`__release(${back.held - 1})`));
+  await until(`${REQUEST}.includes('home/s (v1)') && document.querySelectorAll('#primaryBox iframe').length === 1`, "v1 again");
+  await evaluate(`__added.length = 0`);
+  const first = await pick(2);
+  await evaluate(`__fire(${first.timer})`);
+  const retry = await evaluate(STAGED);
+  expect(retry.src).toBe("./d/home/s/v2.html");
+  expect(retry.nonce).toBeDefined();
+  expect(retry.nonce).not.toBe(first.nonce);
+  await until(`__held.length === ${first.held + 1}`, "retry ready held");
+  // Late callbacks from the first attempt and a wrong nonce from the retry change nothing.
+  await evaluate(`__release(${first.held - 1})`);
+  await evaluate(`__fire(${first.timer})`);
+  await evaluate(`__release(${first.held}, 'not-the-nonce')`);
+  const late = await evaluate(STAGED);
+  expect({ nonce: late.nonce, request: late.request.includes("home/s (v1)"), failed: late.label.includes("failed") }).toEqual({ nonce: retry.nonce, request: true, failed: false });
+  // A hidden expiry does not spend the retry; the fresh deadline after return does.
+  const retryTimer = late.timer;
+  await evaluate(`__setHidden(true)`);
+  await evaluate(`__fire(${retryTimer})`);
+  await evaluate(`__setHidden(false)`);
+  const returned = await evaluate(STAGED);
+  expect(returned.nonce).toBe(retry.nonce);
+  expect(returned.timer).toBeGreaterThan(retryTimer);
+  await evaluate(`__fire(${returned.timer})`);
+  const permanent = { ...(await evaluate(STAGED)), attempts: (await evaluate(`__added`)).filter((src: string) => src.endsWith("/v2.html")).length };
+  expect(permanent.attempts).toBe(2);
+  expect(permanent.label).toContain("v2 failed to load");
+  expect(permanent.nonce).toBeUndefined();
+  expect(permanent.frames).toEqual(["./d/home/s/v1.html"]);
+  expect(permanent.request).toContain("home/s (v1)");
+  // Routine renders do not reload a failed revision.
+  await click("#compareToggle");
+  await click("#compareToggle");
+  expect((await evaluate(STAGED)).nonce).toBeUndefined();
+
+  // An explicit revisit tries again; it fails again, then a changed file starts afresh.
+  await click(`#revisionList .ws-revision[data-version="1"]`);
+  const revisit = await pick(2);
+  expect(revisit.nonce).toBeDefined();
+  await evaluate(`__fire(${revisit.timer})`);
+  await evaluate(`__fire((${STAGED}).timer)`);
+  expect((await evaluate(STAGED)).label).toContain("v2 failed to load");
+  const failedHeld = (await evaluate(STAGED)).held;
+  writeFileSync(join(root, ".design", "drafts", "home", "s", "v2.html"), `<!doctype html><h1>home s v2 rewritten</h1>`);
+  await until(`!!document.querySelector('#primaryBox iframe.staged') && __held.length === ${failedHeld + 1}`, "changed file staged");
+  await evaluate(`__release(${failedHeld})`);
+  await until(`${REQUEST}.includes('home/s (v2)') && document.querySelectorAll('#primaryBox iframe').length === 1`, "rewritten v2 shown");
+
+  // Moving to another view cancels the pending stage; its late callbacks cannot win.
+  const pending = await pick(1);
+  await click(`#viewTabs a[data-view="settings/s"]`);
+  await until(`__held.length === ${pending.held + 1}`, "settings ready held");
+  const settings = await evaluate(STAGED);
+  expect(settings.src).toBe("./d/settings/s/v1.html");
+  await evaluate(`__release(${pending.held - 1})`);
+  await evaluate(`__fire(${pending.timer})`);
+  expect((await evaluate(STAGED)).nonce).toBe(settings.nonce);
+  await evaluate(`__release(${settings.held - 1})`);
+  await until(`${REQUEST}.includes('settings/s (v1)')`, "settings shown");
+  expect((await evaluate(STAGED)).frames).toEqual(["./d/settings/s/v1.html"]);
+  // The bridge announced each load at most once.
+  expect(Object.values(await evaluate(`__readies`)).every((count) => count === 1)).toBe(true);
 }, 60_000);

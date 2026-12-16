@@ -39,7 +39,7 @@ export interface WorkspaceHandlers {
   onPreviewFailed(message: string): void;
 }
 
-/** A rewritten draft that never reports ready is shown anyway after this long. */
+/** A staged draft that has not reported ready this long while visible is retried once, then failed. */
 const SWAP_TIMEOUT_MS = 5000;
 
 export class WorkspaceView {
@@ -63,6 +63,12 @@ export class WorkspaceView {
   private change: { variant: string; view: string; version: number; label: string } | null = null;
   /** The staged preview came from a live update, not from the user's navigation. */
   private stagedAdvance = false;
+  /** The staged frame reported ready while the page was hidden; it is shown on return. */
+  private stagedReady: HTMLIFrameElement | null = null;
+  private stageTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Bumped on every deadline and cancellation, so a late timer callback cannot act. */
+  private stageGeneration = 0;
+  private stageListener: (() => void) | null = null;
   private live = false;
   private doneAvailable = false;
 
@@ -183,10 +189,16 @@ export class WorkspaceView {
 
   commit(frame: HTMLIFrameElement): void {
     if (this.staged !== frame) return;
+    // A hidden page cannot show the swap, so it cannot change what requests are about yet.
+    if (document.hidden) {
+      this.stagedReady = frame;
+      return;
+    }
     const old = this.primary;
     const from = old && this.frameNodes.get(old);
     const to = this.frameNodes.get(frame);
     const advance = this.stagedAdvance && !!from && !!to && viewOf(from) === viewOf(to) && to.version > from.version;
+    this.detachStage();
     this.stagedAdvance = false;
     this.staged = null;
     frame.classList.remove("staged");
@@ -252,6 +264,7 @@ export class WorkspaceView {
     const variant = this.variants.find((entry) => entry.key === key);
     if (!variant) return this.go(this.variants.length ? "board" : "empty");
     this.stagedAdvance = false;
+    this.failed = "";
     if (this.variantKey !== key) {
       this.variantKey = key;
       this.viewKey = variant.views[0]?.key ?? null;
@@ -274,8 +287,9 @@ export class WorkspaceView {
   }
 
   private inspect(version: number | null): void {
-    // The user's own pick: committing it is never an automatic advance.
+    // The user's own pick: committing it is never an automatic advance, and a revisit tries a failed preview again.
     this.stagedAdvance = false;
+    this.failed = "";
     this.inspected = version;
     this.compareVersion = null;
     this.render();
@@ -361,6 +375,7 @@ export class WorkspaceView {
     const target = this.targetNode();
     const latest = latestUsable(view, this.pending);
     if (target) this.showInPrimary(target);
+    else this.cancelStage();
     // A picture from another view (or a revision gone from this one) is never what actions are about.
     const leftover = this.primary && !this.shownNode() ? this.frameNodes.get(this.primary) : undefined;
     if (leftover && (!target || this.failed === signature(target))) {
@@ -443,43 +458,83 @@ export class WorkspaceView {
 
   /** Keeps the current picture until its successor has painted: no blank flash. */
   private showInPrimary(node: VersionNode): void {
-    if (this.primary && signature(this.frameNodes.get(this.primary)) === signature(node)) {
-      if (this.staged) this.drop(this.staged);
-      this.staged = null;
-      return;
-    }
-    if (this.failed === signature(node)) {
-      if (this.staged) this.drop(this.staged);
-      this.staged = null;
-      return;
-    }
+    if (this.primary && signature(this.frameNodes.get(this.primary)) === signature(node)) return this.cancelStage();
+    if (this.failed === signature(node)) return this.cancelStage();
     if (!this.primary) {
+      this.cancelStage();
       this.primary = this.place(this.primaryBox, node);
       return;
     }
     if (this.staged && signature(this.frameNodes.get(this.staged)) === signature(node)) return;
-    if (this.staged) this.drop(this.staged);
+    this.stage(node, false);
+  }
+
+  /** Loads a replacement behind the current picture; a retry keeps the first attempt's live-advance intent. */
+  private stage(node: VersionNode, retry: boolean): void {
+    const advance = retry ? this.stagedAdvance : this.live;
+    this.cancelStage();
     const frame = this.place(this.primaryBox, node);
     frame.classList.add("staged");
     frame.loading = "eager";
     this.staged = frame;
-    this.stagedAdvance = this.live;
-    // No handshake means no usable page: keep the last good one and say so.
-    setTimeout(() => {
-      if (this.staged !== frame) return;
-      this.failed = signature(node);
-      this.staged = null;
-      this.drop(frame);
-      const kept = this.primary && this.frameNodes.get(this.primary);
-      const same = !!kept && viewOf(kept) === viewOf(node);
-      this.handlers.onPreviewFailed(`v${node.version} did not finish loading${same ? "; showing the previous preview" : ""}.`);
-      this.render();
-    }, SWAP_TIMEOUT_MS);
+    this.stagedAdvance = advance;
+    this.watchStage(frame, node, retry);
+  }
+
+  /**
+   * The deadline runs only while the page is visible: a hidden tab neither swaps nor spends
+   * the attempt. Returning shows a frame that reported ready meanwhile, or starts a fresh deadline.
+   */
+  private watchStage(frame: HTMLIFrameElement, node: VersionNode, retry: boolean): void {
+    const current = () => this.staged === frame && this.frameNodes.has(frame);
+    const arm = () => {
+      clearTimeout(this.stageTimer);
+      const generation = ++this.stageGeneration;
+      this.stageTimer = setTimeout(() => {
+        if (generation !== this.stageGeneration || !current() || document.hidden) return;
+        if (!retry) return this.stage(node, true);
+        // No handshake twice means no usable page: keep the last good one and say so.
+        this.cancelStage();
+        this.failed = signature(node);
+        const kept = this.primary && this.frameNodes.get(this.primary);
+        const same = !!kept && viewOf(kept) === viewOf(node);
+        this.handlers.onPreviewFailed(`v${node.version} did not finish loading${same ? "; showing the previous preview" : ""}.`);
+        this.render();
+      }, SWAP_TIMEOUT_MS);
+    };
+    const onVisibility = () => {
+      if (!current()) return this.cancelStage();
+      clearTimeout(this.stageTimer);
+      this.stageGeneration++;
+      if (document.hidden) return;
+      if (this.stagedReady === frame) this.commit(frame);
+      else arm();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    this.stageListener = onVisibility;
+    if (!document.hidden) arm();
+  }
+
+  /** Stops the staged attempt, if any: its frame, deadline and listener. */
+  private cancelStage(): void {
+    this.detachStage();
+    if (this.staged) this.drop(this.staged);
+    this.staged = null;
+  }
+
+  private detachStage(): void {
+    clearTimeout(this.stageTimer);
+    this.stageTimer = undefined;
+    this.stageGeneration++;
+    this.stagedReady = null;
+    if (this.stageListener) document.removeEventListener("visibilitychange", this.stageListener);
+    this.stageListener = null;
   }
 
   private clearEditor(): void {
-    for (const frame of [this.primary, this.staged, this.compareFrame]) if (frame) this.drop(frame);
-    this.primary = this.staged = this.compareFrame = null;
+    this.cancelStage();
+    for (const frame of [this.primary, this.compareFrame]) if (frame) this.drop(frame);
+    this.primary = this.compareFrame = null;
     this.stagedAdvance = false;
   }
 

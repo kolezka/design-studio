@@ -11,6 +11,7 @@ const browserTest = test.skipIf(!browser || !chrome);
 // opaque-origin page instead of the new canvas, and the next start() timed out.
 let starts = 0;
 let session = `workspace-composer-${process.pid}-${starts}`;
+let launch: string[] = [];
 let root = "";
 let server: ReturnType<typeof Bun.spawn> | undefined;
 
@@ -25,7 +26,9 @@ afterEach(async () => {
 });
 
 async function run(...args: string[]) {
-  const process = Bun.spawn([browser!, "--session", session, ...args], { stdout: "pipe", stderr: "pipe" });
+  const flags = launch;
+  launch = [];
+  const process = Bun.spawn([browser!, "--session", session, ...flags, ...args], { stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(process.stdout).text(), new Response(process.stderr).text(), process.exited]);
   if (code !== 0) throw new Error(`agent-browser ${args[0]} (exit ${code}): ${err} ${out}`);
   return out.trim();
@@ -46,9 +49,14 @@ function draft(target: string, version: number) {
   writeFileSync(join(dir, `v${version}.html`), `<!doctype html><h1>${target} v${version}</h1>`);
 }
 
-async function start(history = false, query = "") {
+async function start(history = false, query = "", gate = false) {
   session = `workspace-composer-${process.pid}-${++starts}`;
   root = mkdtempSync(join(tmpdir(), "workspace-composer-"));
+  if (gate) {
+    // Registered before the app's own message listener, so a test can hold a message the app has not seen.
+    writeFileSync(join(root, "gate.js"), `if (window.top === window) window.addEventListener('message', (e) => { if (window.__gate?.(e)) e.stopImmediatePropagation(); }, true);`);
+    launch = ["--init-script", join(root, "gate.js")];
+  }
   draft("home", 1);
   draft("settings", 1);
   server = Bun.spawn(["bun", cli, "canvas", "--port", "0"], {
@@ -296,3 +304,81 @@ browserTest("legacy history resets text when the active node changes", async () 
   await click('[data-node="home/alpha/v1"] button');
   expect((await evaluate(composer)).description).toBe("");
 }, 30_000);
+
+/** Holds staged ready messages at the parent and captures only the 5000 ms staged deadline. */
+const holdStaged = `(() => {
+  window.__held = []; window.__timers = [];
+  let releasing = false;
+  const realSet = window.setTimeout, realClear = window.clearTimeout;
+  window.setTimeout = (fn, ms, ...rest) => ms === 5000 ? -__timers.push({ fn }) : realSet(fn, ms, ...rest);
+  window.clearTimeout = (id) => { if (!(typeof id === 'number' && id < 0)) realClear(id); };
+  window.__fire = (index) => __timers[index].fn();
+  window.__gate = (event) => {
+    if (releasing || event.data?.type !== 'design-studio:ready') return false;
+    if (![...document.querySelectorAll('#primaryBox iframe.staged')].some((f) => f.contentWindow === event.source)) return false;
+    __held.push({ data: event.data, source: event.source });
+    return true;
+  };
+  window.__release = (index) => {
+    releasing = true;
+    try { window.dispatchEvent(new MessageEvent('message', { data: __held[index].data, source: __held[index].source, origin: 'null' })); }
+    finally { releasing = false; }
+  };
+})()`;
+const staged = `(() => { const f = document.querySelector('#primaryBox iframe.staged'); return { nonce: f?.dataset.nonce, src: f?.getAttribute('src').split('?')[0], timer: __timers.length - 1 }; })()`;
+
+async function rightClickPreview() {
+  // The bridge must be running in the frame, or the press reaches a page that cannot report it.
+  await until(`!!${current}?.dataset.nonce && ${current}.dataset.ready === ${current}.dataset.nonce`);
+  const point = await evaluate(`(() => { const r = ${current}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  await run("mouse", "move", String(point.x), String(point.y));
+  await run("mouse", "down", "right");
+  await run("mouse", "up", "right");
+}
+
+browserTest("a superseding live revision retried after its first timeout keeps unsent text and takes the next selection", async () => {
+  await start(false, "", true);
+  await rightClickPreview();
+  await until(`document.querySelector('#request').value.includes('Selected element:')`);
+  const before = (await evaluate(composer)).request;
+  await evaluate(holdStaged);
+  await type("Keep my draft");
+
+  draft("home", 2);
+  await until(`window.__held.length === 1`);
+  const v2 = await evaluate(staged);
+  expect(v2.src).toBe("./d/home/alpha/v2.html");
+  // v3 supersedes v2 before v2 reports ready.
+  writeFileSync(join(root, "project", ".design", "drafts", "home", "alpha", "v3.html"), `<!doctype html><main style="min-height: 100vh">home v3</main>`);
+  await until(`window.__held.length === 2`);
+  const first = await evaluate(staged);
+  expect(first.src).toBe("./d/home/alpha/v3.html");
+  await evaluate(`__release(0)`);
+  await evaluate(`__fire(${v2.timer})`);
+  expect((await evaluate(staged)).nonce).toBe(first.nonce);
+
+  await evaluate(`__fire(${first.timer})`);
+  const retry = await evaluate(staged);
+  expect(retry.src).toBe("./d/home/alpha/v3.html");
+  expect(retry.nonce).toBeDefined();
+  expect(retry.nonce).not.toBe(first.nonce);
+  await until(`window.__held.length === 3`);
+  // The first attempt's timer, fired late, neither fails nor replaces the retry.
+  await evaluate(`__fire(${first.timer})`);
+  expect((await evaluate(staged)).nonce).toBe(retry.nonce);
+  expect((await evaluate(composer)).request).toContain("home/alpha (v1)");
+
+  await evaluate(`__release(2)`);
+  await shown("home", 3);
+  const afterStaleTimeout = await evaluate(composer);
+  expect(afterStaleTimeout.request).toContain("home/alpha (v3)");
+  expect(afterStaleTimeout.description).toBe("Keep my draft");
+
+  await rightClickPreview();
+  // Selectors are structural, so the recovered v3 page is told apart by its element and text.
+  await until(`document.querySelector('#request').value.includes('Selected text: home v3')`);
+  const after = (await evaluate(composer)).request;
+  expect(before).not.toContain("main:nth-of-type(1)");
+  expect(after).toContain("main:nth-of-type(1)");
+  expect(after).toContain("home/alpha (v3)");
+}, 60_000);

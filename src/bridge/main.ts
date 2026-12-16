@@ -95,9 +95,25 @@ function applyTheme(theme: "light" | "dark"): void {
 }
 
 // Ready means parsed and painted, not loaded: slow images or fonts must not leave
-// the draft clickable while the canvas believes selection is on.
+// the draft clickable while the canvas believes selection is on. Hiding the page can
+// suspend the frame chain, so it restarts on return and posts once per load.
 function announceReady(): void {
-  requestAnimationFrame(() => requestAnimationFrame(() => post({ type: MESSAGE.ready, nonce })));
+  let first = 0;
+  let second = 0;
+  const arm = () => {
+    cancelAnimationFrame(first);
+    cancelAnimationFrame(second);
+    if (document.hidden) return;
+    first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => {
+        if (document.hidden) return;
+        document.removeEventListener("visibilitychange", arm);
+        post({ type: MESSAGE.ready, nonce });
+      });
+    });
+  };
+  document.addEventListener("visibilitychange", arm);
+  arm();
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", announceReady, { once: true });
 else announceReady();
