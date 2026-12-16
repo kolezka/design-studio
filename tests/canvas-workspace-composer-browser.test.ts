@@ -7,7 +7,10 @@ const cli = join(import.meta.dir, "..", "bin", "design-studio");
 const browser = Bun.which("agent-browser");
 const chrome = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", Bun.which("google-chrome"), Bun.which("chromium")].some((path) => path && existsSync(path));
 const browserTest = test.skipIf(!browser || !chrome);
-const session = `workspace-composer-${process.pid}`;
+// A new session per start(): reusing a closed session's name sometimes left eval on an
+// opaque-origin page instead of the new canvas, and the next start() timed out.
+let starts = 0;
+let session = `workspace-composer-${process.pid}-${starts}`;
 let root = "";
 let server: ReturnType<typeof Bun.spawn> | undefined;
 
@@ -44,6 +47,7 @@ function draft(target: string, version: number) {
 }
 
 async function start(history = false, query = "") {
+  session = `workspace-composer-${process.pid}-${++starts}`;
   root = mkdtempSync(join(tmpdir(), "workspace-composer-"));
   draft("home", 1);
   draft("settings", 1);
