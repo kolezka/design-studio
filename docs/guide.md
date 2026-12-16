@@ -9,8 +9,8 @@ The skill starts on its own for requests like "the pricing table is cluttered, t
 1. Claude reads the screen's code and writes what it found to `.design/context.md`.
 2. For a screen that exists, it rebuilds today's UI with sample data as the baseline. A new screen has no baseline and starts from the shell of the closest existing screen.
 3. It draws the directions as single-file HTML drafts.
-4. It renders every draft, looks at the images and fixes what is wrong.
-5. It starts the canvas and gives you its address, usually `http://127.0.0.1:4870/`.
+4. It starts the canvas and gives you its address, usually `http://127.0.0.1:4870/`.
+5. It renders every draft, looks at the images and fixes what is wrong.
 
 Feedback on a draft adds `v2.html` next to `v1.html`. A new alternative gets its own folder with a link to its parent. When you pick a direction, its style is written to `.design/design-system.md` and every later screen follows it.
 
@@ -30,10 +30,24 @@ Open **Chat** in the toolbar at any time. On the board, ask a project question w
 How the message reaches the session:
 
 - **DeepSeek Harness:** it steers the session's agent directly, and the answer appears in the DSH chat.
-- **Claude Code:** no special start-up needed. When Claude opens the canvas it also starts a Monitor on `design-studio inbox`, which reads canvas messages from the plugin's MCP server and hands each one to the session as an event. Claude acknowledges each message in the dock and replies there when done. A Monitor lasts at most 30 minutes, so Claude re-arms it while the canvas runs; a message typed in that gap is kept and delivered when it is back. If you open the canvas yourself, ask Claude to start the canvas inbox. A session working in a git worktree is found too: a canvas Claude starts talks to that session, and one you start yourself finds a session in any worktree of the same repository.
+- **Claude Code:** no special start-up needed. When Claude opens the canvas it also starts a Monitor on `design-studio inbox`, which reads canvas messages from the plugin's MCP server and hands each one to the session as an event. Claude acknowledges each message in the dock, reports the revision it wrote with checks pending, and replies again with the check result. A Monitor lasts at most 30 minutes, so Claude re-arms it while the canvas runs; a message typed in that gap is kept and delivered when it is back. If you open the canvas yourself, ask Claude to start the canvas inbox. A session working in a git worktree is found too: a canvas Claude starts talks to that session, and one you start yourself finds a session in any worktree of the same repository.
 - **Claude Code with a [channel](https://code.claude.com/docs/en/channels)** (optional, a research preview): start Claude Code with `claude --dangerously-load-development-channels plugin:design-studio@<marketplace>`. Messages then arrive as channel events and no Monitor is needed. It needs a claude.ai login or a Console API key, and Team and Enterprise organizations must enable channels. If both are active, messages go only to the Monitor, so none arrives twice.
 
 Without a reachable session the dock says so, and Copy as text instead gives you the request to paste into the chat by hand.
+
+### How much checking a canvas request gets
+
+Every message starts with the preview size and theme you have selected, such as `Canvas preview: 390x844, dark`. Claude uses them for the check and treats them as data, not as part of your request. Sizes or themes you write in the message win.
+
+For an edit, Claude writes the next revision before checking it. A review request such as `Validate: check v4` checks v4 without creating v5 or applying fixes.
+
+| Start your message with | What Claude checks |
+| --- | --- |
+| nothing (Sketch) | One screenshot of the changed view at your preview size and theme, in the background |
+| `Refine:` | The changed view, its states and keyboard access, in both themes at your size and one contrasting preset |
+| `Validate:` | The agreed scope at desktop, tablet and phone in both themes, with interactions, accessibility and the version graph |
+
+A mode applies to that one message. A plain question gets an answer and no new revision. A check result names the revision it checked, even when a newer one exists. Requests typed in the terminal keep the full review of every draft.
 
 Selection is best effort. It may not work with nested frames or strict content policies.
 

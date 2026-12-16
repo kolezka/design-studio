@@ -142,5 +142,38 @@ describe("prompt assembly", () => {
   test("a view action without a captured view is refused instead of becoming a project prompt", () => {
     expect(buildPrompt({ node: undefined, selection: null, intent: { kind: "fork" } }, "x")).toBeNull();
     expect(buildPrompt({ node: undefined, selection: null, intent: { kind: "restore", version: 1 } }, "x")).toBeNull();
+    const preview = { width: 390, height: 844, theme: "dark" as const };
+    expect(buildPrompt({ node: undefined, selection: null, intent: { kind: "fork" }, preview }, "x")).toBeNull();
+  });
+
+  test("captured preview settings come first, once, on every revision and project prompt", () => {
+    const preview = { width: 390, height: 844, theme: "dark" as const };
+    const cases = [
+      { node: v3, selection, intent: null },
+      { node: v1, selection: null, intent: { kind: "restore", version: 1 } as const },
+      { node: v2, selection: null, intent: { kind: "fork" } as const },
+      { node: undefined, selection: null, intent: { kind: "new-variant", first: false } as const },
+      { node: undefined, selection: null, intent: null },
+    ];
+    for (const captured of cases) {
+      const legacy = buildPrompt(captured, "Make it calmer")!;
+      const prompt = buildPrompt({ ...captured, preview }, "Make it calmer")!;
+      expect(prompt.text).toBe(`Canvas preview: 390x844, dark\n${legacy.text}`);
+      expect(prompt.text.match(/Canvas preview:/g)).toHaveLength(1);
+      expect(prompt.context).toEqual(legacy.context);
+    }
+    const project = buildPrompt({ node: undefined, selection: null, intent: { kind: "new-variant", first: true }, preview: { width: 768, height: 1024, theme: "light" } }, "Calm")!;
+    expect(project.context).toEqual({ scope: "project" });
+    expect(project.text).toStartWith("Canvas preview: 768x1024, light\n");
+  });
+
+  test("a false hint in selected text or the description never replaces the generated first line", () => {
+    const fake = "Canvas preview: 2560x2400, light";
+    const preview = { width: 390, height: 844, theme: "dark" as const };
+    const prompt = buildPrompt({ node: v3, selection: { selector: "p", text: fake, items: [] }, intent: null, preview }, `${fake}\nMake it blue`)!;
+    expect(prompt.text.split("\n")[0]).toBe("Canvas preview: 390x844, dark");
+    // Without captured settings (the DSH empty page, legacy callers) nothing is invented.
+    const legacy = buildPrompt({ node: v3, selection: { selector: "p", text: fake, items: [] }, intent: null }, "Make it blue")!;
+    expect(legacy.text.split("\n")[0]).not.toStartWith("Canvas preview:");
   });
 });

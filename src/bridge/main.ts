@@ -21,8 +21,8 @@ let selecting = false;
 let focusCameFromKeyboard = true;
 
 // A sandboxed draft cannot name its parent's origin, and the canvas checks the nonce.
-function post(message: ReadyMessage | SelectionMessage): void {
-  window.parent.postMessage(message, "*");
+function post(message: ReadyMessage | SelectionMessage, transfer: Transferable[] = []): void {
+  window.parent.postMessage(message, "*", transfer);
 }
 
 function textOf(element: Element): string {
@@ -95,9 +95,30 @@ function applyTheme(theme: "light" | "dark"): void {
 }
 
 // Ready means parsed and painted, not loaded: slow images or fonts must not leave
-// the draft clickable while the canvas believes selection is on.
+// the draft clickable while the canvas believes selection is on. Hiding the page can
+// suspend the frame chain, so it restarts on return and posts once per load.
 function announceReady(): void {
-  requestAnimationFrame(() => requestAnimationFrame(() => post({ type: MESSAGE.ready, nonce })));
+  let first = 0;
+  let second = 0;
+  const arm = () => {
+    cancelAnimationFrame(first);
+    cancelAnimationFrame(second);
+    if (document.hidden) return;
+    first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => {
+        if (document.hidden) return;
+        document.removeEventListener("visibilitychange", arm);
+        // The port stays with this document: a later document in the same frame cannot answer on it.
+        const channel = new MessageChannel();
+        channel.port1.onmessage = (event) => {
+          if (isRecord(event.data) && event.data.type === MESSAGE.ready) channel.port1.postMessage({ type: MESSAGE.ready, nonce, id: event.data.id });
+        };
+        post({ type: MESSAGE.ready, nonce }, [channel.port2]);
+      });
+    });
+  };
+  document.addEventListener("visibilitychange", arm);
+  arm();
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", announceReady, { once: true });
 else announceReady();

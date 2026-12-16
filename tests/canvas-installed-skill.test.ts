@@ -75,6 +75,45 @@ test.skipIf(!claude)("marketplace-installed skill serves its bootstrap from an u
   expect({ code, error }).toEqual({ code: 0, error: "" });
 }, 20_000);
 
+test.skipIf(!claude)("marketplace-installed skill makes Sketch the canvas default and keeps --all for the whole set", async () => {
+  const { installed } = await fixture();
+  const read = (root: string, path: string) => readFileSync(join(root, "skills", "design-studio", path), "utf8");
+  // The installed copy must be the source under test, or the assertions below prove nothing.
+  for (const path of ["SKILL.md", "references/review.md", "references/draft-contract.md"]) expect(read(installed, path)).toBe(read(repository, path));
+  const skill = read(installed, "SKILL.md");
+  const review = read(installed, "references/review.md");
+  const contract = read(installed, "references/draft-contract.md");
+  expect(skill).toMatch(/Sketch[\s\S]*Refine[\s\S]*Validate/);
+  expect(skill).not.toContain("After fixes, run `--all` again");
+  expect(review).not.toContain("Ending each round with `--all` guarantees that");
+  expect(skill).toContain("checks pending");
+  expect(skill).toContain("Canvas preview:");
+  expect(skill).toContain("1440 x 900 light");
+  expect(review).toContain("--out");
+  expect(contract).not.toContain("Inspect the actual nodes and edges in the browser canvas after creating or changing drafts");
+  expect(skill).toContain("An unqualified canvas edit is a **Sketch**");
+  // Branch before any write: a review-only request checks the existing revision.
+  const steps = ["2. **Resolve**", "3. **Branch**", "4. **Write**", "5. **Publish notice**", "6. **Check in the background.**"].map((step) => skill.indexOf(step));
+  expect(steps.every((index) => index > 0)).toBe(true);
+  expect(steps).toEqual([...steps].sort((a, b) => a - b));
+  expect(skill).toContain("A review-only request, such as `Validate: check v4`, checks that existing revision: no Write, no publication notice and no fix");
+  expect(skill).toContain("Sizes or themes the user states in the request override it.");
+  // Without background execution the blocking warning goes where each branch replies: never a publish notice for review-only.
+  expect(skill).toContain("Without background execution, the acknowledgement of a review-only request says the check runs next and blocks new messages; nothing is published.");
+  expect(skill).toContain("Without background execution, an edit's publish notice says the check runs next and blocks new messages, then the check runs.");
+  expect(skill).not.toContain("Without a background facility, say in the publish notice that the review runs next and is blocking, then run it.");
+  // Finding 1: an explicit in-place edit targets only the named file and keeps history otherwise.
+  expect(skill).toContain("Only when the user explicitly asks to edit a named version in place, overwrite that one file and keep its existing `meta.versions` entry; never make a version its own parent, and never extend that permission to other versions.");
+  expect(skill).toContain("A restore always adds a new version, even when the request says in place.");
+  expect(skill).toContain("unless the user explicitly asks to edit that version in place");
+  const check = skill.slice(steps[4], skill.indexOf("7. **Read the result.**"));
+  expect(check).toContain("For each file in scope, use the existing revision selected for review-only requests or the exact file written for edits.");
+  expect(check).toContain("one run per file and setting");
+  expect(skill).toContain("write it as in step 4 and check the exact file written again at the same scope");
+  // Finding 3: the publish notice uses the same transport split as steps 1 and 8.
+  expect(skill).toContain("5. **Publish notice** after the Write completes, on the message's own transport: in Claude Code `canvas_reply` with the same `message_id`; for DSH or a pasted request, the host conversation.");
+}, 20_000);
+
 test.skipIf(!claude || !browser || !chrome)("marketplace-installed skill bootstraps a rendered graph in a browser", async () => {
   const { url } = await fixture();
   await runBrowser("open", `${url}?view=history&static=1`);

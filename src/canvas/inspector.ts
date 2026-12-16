@@ -2,20 +2,27 @@ import type { WritingDraft } from "../shared/activity";
 import { isProjectContext, type ChatMessage, type Transport } from "../shared/chat";
 import { announce, button, byId, create, onClick } from "./dom";
 import type { VersionNode } from "./graph/types";
+import type { PreviewSettings } from "./header";
 import type { Selection } from "./request";
 
 export interface CapturedContext {
   node: VersionNode | undefined;
   selection: Selection | null;
   intent: unknown;
+  preview?: PreviewSettings;
+}
+
+/** A send that another attempt cannot fix, such as an over-limit request: shown without Retry. */
+export interface Refusal {
+  refused: string;
 }
 
 export interface InspectorHandlers {
   onDescribe(): void;
   onClose(): void;
   compose(description: string, context: CapturedContext): string;
-  /** Resolves with a delivery error, or null once the session has the message. */
-  onSend(description: string, id: string, context: CapturedContext): Promise<string | null>;
+  /** Resolves with a delivery error, a refusal, or null once the session has the message. */
+  onSend(description: string, id: string, context: CapturedContext): Promise<string | Refusal | null>;
   onDelivered?(context: CapturedContext): void;
 }
 
@@ -99,7 +106,7 @@ export class Inspector {
     this.drafts.delete(intent);
   }
 
-  show(node: VersionNode | undefined, selection: Selection | null, intent: unknown = null, advance = false): void {
+  show(node: VersionNode | undefined, selection: Selection | null, intent: unknown = null, advance = false, preview?: PreviewSettings): void {
     if (!node) selection = null;
     const selectors = selection ? (selection.items.length > 1 ? selection.items.map((item) => item.selector) : [selection.selector]) : [];
     const key = node?.key ?? "";
@@ -118,7 +125,8 @@ export class Inspector {
       this.draft = draft;
       this.description.value = draft.text;
     }
-    this.context = { node, selection, intent };
+    // Replaced, never mutated: a pending send or Retry keeps the object it captured.
+    this.context = preview ? { node, selection, intent, preview } : { node, selection, intent };
     this.scopeChip.hidden = false;
     setText(this.scopeChip, scopeLabel(node));
     this.scopeChip.title = node ? locationLabel(node.target, node.id, node.version) : "";
@@ -195,7 +203,11 @@ export class Inspector {
       mark(item, "sending");
       let error: string | null;
       try {
-        error = await this.handlers.onSend(text, id, context);
+        const result = await this.handlers.onSend(text, id, context);
+        if (result !== null && typeof result === "object") {
+          retry.remove();
+          error = result.refused;
+        } else error = result;
       } catch {
         error = "The message could not be sent.";
       }

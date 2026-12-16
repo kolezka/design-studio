@@ -1,6 +1,7 @@
 // Turns a chat message and the action the user picked into the prompt the agent gets.
 import type { PromptContext } from "../../shared/chat";
 import type { VersionNode } from "../graph/types";
+import type { PreviewSettings } from "../header";
 import { requestText, type Selection } from "../request";
 
 /**
@@ -14,6 +15,8 @@ export interface Captured {
   node: VersionNode | undefined;
   selection: Selection | null;
   intent: Intent;
+  /** The preview shown at capture time; absent where the page has no preview controls. */
+  preview?: PreviewSettings;
 }
 
 export interface Prompt {
@@ -22,7 +25,15 @@ export interface Prompt {
 }
 
 /** Null when the action needs a view and none was captured. */
-export function buildPrompt({ node, selection, intent }: Captured, description: string): Prompt | null {
+export function buildPrompt(captured: Captured, description: string): Prompt | null {
+  const prompt = buildBody(captured, description);
+  const { preview } = captured;
+  if (!prompt || !preview) return prompt;
+  // Generated first, so nothing the user selected or typed can stand in for it.
+  return { context: prompt.context, text: `Canvas preview: ${preview.width}x${preview.height}, ${preview.theme}\n${prompt.text}` };
+}
+
+export function buildBody({ node, selection, intent }: Captured, description: string): Prompt | null {
   if (intent?.kind === "new-variant" || !node) {
     if (intent && intent.kind !== "new-variant") return null;
     return { context: { scope: "project" }, text: projectText(intent, description) };

@@ -4,6 +4,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buildGraph } from "../src/canvas/graph/build";
+import { buildPrompt } from "../src/canvas/workspace/actions";
 // @ts-expect-error The adapter is plain JavaScript without types.
 import { CANVAS_PREFIX, serveCanvas } from "../dsh/canvas.js";
 
@@ -86,6 +88,7 @@ test("a session without drafts gets a page that says so", async () => {
   // No meta refresh: it would wipe what the user is typing.
   expect(html).not.toContain('http-equiv="refresh"');
   expect(html).toContain("context: { scope: 'project' }");
+  expect(html).not.toContain("Canvas preview:");
   expect((await fetch(`${base}/design-studio/empty/api/drafts`)).status).toBe(404);
 });
 
@@ -168,6 +171,27 @@ describe("prompts from the canvas", () => {
       expect((await post("drafted", { ...prompt, context: { draft: "hero", version: 1 } })).status).toBe(400);
       expect((await post("drafted", { ...prompt, context: { target: "home", version: 1 } })).status).toBe(400);
       expect(steered).toHaveLength(2);
+    } finally {
+      hostEvents["agent/disposed"]!({ agent });
+    }
+  });
+
+  test("the generated preview line is steered unchanged under the adapter's heading", async () => {
+    const steered: string[] = [];
+    const agent = { session: { header: { id: "drafted" } }, steer: (message: { content: { text: string }[] }) => steered.push(message.content[0]!.text) };
+    hostEvents["agent/created"]!({ agent });
+    try {
+      const [node] = buildGraph([{ target: "home", drafts: [{ target: "home", id: "hero", meta: {}, metaError: null, versions: [1], versionHashes: { 1: "h1" } }] }]);
+      const refine = buildPrompt({ node, selection: null, intent: null, preview: { width: 390, height: 844, theme: "dark" } }, "Tighter spacing")!;
+      const project = buildPrompt({ node: undefined, selection: null, intent: { kind: "new-variant", first: false }, preview: { width: 768, height: 1024, theme: "light" } }, "Calmer")!;
+      expect(refine.text.split("\n")[0]).toBe("Canvas preview: 390x844, dark");
+      expect(project.text).toStartWith("Canvas preview: 768x1024, light\n");
+      expect(await (await post("drafted", { id: "preview-0001", ...refine })).json()).toEqual({ ok: true, transport: "dsh" });
+      expect(await (await post("drafted", { id: "preview-0002", ...project })).json()).toEqual({ ok: true, transport: "dsh" });
+      expect(steered).toEqual([
+        `Message from the design canvas (draft home/hero v1):\n${refine.text}`,
+        `Message from the design canvas (scope: project, no draft open):\n${project.text}`,
+      ]);
     } finally {
       hostEvents["agent/disposed"]!({ agent });
     }
