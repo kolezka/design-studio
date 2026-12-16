@@ -42,11 +42,11 @@ async function until(js: string) {
   await run("wait", "--fn", js);
 }
 
-function draft(target: string, version: number) {
+function draft(target: string, version: number, script = "") {
   const dir = join(root, "project", ".design", "drafts", target, "alpha");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "meta.json"), JSON.stringify({ variant: "alpha" }));
-  writeFileSync(join(dir, `v${version}.html`), `<!doctype html><h1>${target} v${version}</h1>`);
+  writeFileSync(join(dir, `v${version}.html`), `<!doctype html><h1>${target} v${version}</h1>${script}`);
 }
 
 async function start(history = false, query = "", gate = false) {
@@ -57,7 +57,12 @@ async function start(history = false, query = "", gate = false) {
     writeFileSync(join(root, "gate.js"), `if (window.top === window) window.addEventListener('message', (e) => { if (window.__gate?.(e)) e.stopImmediatePropagation(); }, true);`);
     launch = ["--init-script", join(root, "gate.js")];
   }
-  draft("home", 1);
+  // Seed the old selection inside v1. The recovered revision must take a real right-click.
+  draft("home", 1, gate ? `<script>addEventListener("message", e => {
+    if (e.source === parent && e.data === "select-heading") {
+      document.querySelector("h1").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    }
+  })</script>` : "");
   draft("settings", 1);
   server = Bun.spawn(["bun", cli, "canvas", "--port", "0"], {
     cwd: join(root, "project"), stdout: "pipe", stderr: "pipe", env: { ...process.env, DESIGN_STUDIO_STATE_DIR: join(root, "state") },
@@ -338,8 +343,9 @@ async function rightClickPreview() {
 
 browserTest("a superseding live revision retried after its first timeout keeps unsent text and takes the next selection", async () => {
   await start(false, "", true);
-  await rightClickPreview();
-  await until(`document.querySelector('#request').value.includes('Selected element:')`);
+  await until(`!!${current}?.dataset.nonce && ${current}.dataset.ready === ${current}.dataset.nonce`);
+  await evaluate(`(${current}.contentWindow.postMessage("select-heading", "*"), true)`);
+  await until(`document.querySelector('#request').value.includes('Selected text: home v1')`);
   const before = (await evaluate(composer)).request;
   await evaluate(holdStaged);
   await type("Keep my draft");
