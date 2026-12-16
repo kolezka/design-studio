@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buildPrompt } from "../src/canvas/workspace/actions";
 import { runInbox } from "../src/channel/inbox";
 import { findChannel, register } from "../src/channel/registry";
 
@@ -131,6 +132,20 @@ test("project prompts reach the inbox with their scope and no draft, in the orde
       { type: "prompt", source: "design-studio", message_id: "project-0002", target: "home", draft: "hero", version: 1, text: "Refine home/hero v1: tighter spacing" },
       { type: "prompt", source: "design-studio", message_id: "project-0003", scope: "project", text: "Start a new variant: a dense dashboard direction" },
     ]);
+  } finally {
+    await stop(inbox.proc);
+  }
+});
+
+test("a canvas prompt with its generated preview line reaches the inbox with that exact text", async () => {
+  const inbox = startInbox();
+  try {
+    await waitFor(() => inbox.lines.find((line) => line.type === "ready"), "inbox ready");
+    const generated = buildPrompt({ node: undefined, selection: null, intent: { kind: "new-variant", first: false }, preview: { width: 390, height: 844, theme: "dark" } }, "A denser phone direction")!;
+    expect(generated.text.split("\n")[0]).toBe("Canvas preview: 390x844, dark");
+    await prompt("preview-0001", generated.text, generated.context);
+    const event = await waitFor(() => inbox.lines.find((line) => line.message_id === "preview-0001"), "preview prompt");
+    expect(event).toEqual({ type: "prompt", source: "design-studio", message_id: "preview-0001", scope: "project", text: generated.text });
   } finally {
     await stop(inbox.proc);
   }

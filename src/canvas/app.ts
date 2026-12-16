@@ -2,7 +2,7 @@
 // select mode, what the agent is writing, and what a live update does to all of them.
 import type { WritingDraft } from "../shared/activity";
 import type { CanvasBootstrap, Theme } from "../shared/bootstrap";
-import type { ChatMessage } from "../shared/chat";
+import { MAX_PROMPT, type ChatMessage } from "../shared/chat";
 import { type PreviewSize, titleOf } from "./card";
 import { announce, byId, onClick } from "./dom";
 import { FullPreview } from "./full-preview";
@@ -276,12 +276,14 @@ export class CanvasApp {
 
   private setTheme(theme: Theme): void {
     this.previews.setTheme(theme, [...this.graph.frames(), ...this.workspace.frames(), this.fullPreview.frame]);
+    this.showRequest();
   }
 
   private setSize(size: PreviewSize): void {
     this.workspace.setPreviewSize(size);
     this.graph.setPreviewSize(size);
     this.fullPreview.setSize(size);
+    this.showRequest();
   }
 
   // ---- the request and the chat
@@ -294,12 +296,12 @@ export class CanvasApp {
 
   private showRequest(advance = false): void {
     if (this.history) {
-      this.inspector.show(this.nodeAt(this.editedKey), this.selection);
+      this.inspector.show(this.nodeAt(this.editedKey), this.selection, null, false, this.header.currentPreview);
       return;
     }
     // A new variant is about the project, whatever is open in the editor.
     const node = this.intent?.kind === "new-variant" ? undefined : this.workspace.shownNode();
-    this.inspector.show(node, node ? this.selection : null, this.intent, advance);
+    this.inspector.show(node, node ? this.selection : null, this.intent, advance, this.header.currentPreview);
     const chip = byId("chatIntent");
     chip.hidden = this.intent === null;
     byId("chatIntentText").textContent = intentLabel(this.intent, node);
@@ -322,6 +324,8 @@ export class CanvasApp {
   private async sendPrompt(description: string, id: string, captured: Captured): Promise<string | null> {
     const prompt = buildPrompt(captured, description);
     if (!prompt) return "Open a view of the variant first.";
+    // Copy keeps the whole text; only sending is refused, as the server would refuse it.
+    if (prompt.text.length > MAX_PROMPT) return `The request is ${prompt.text.length} characters; the limit is ${MAX_PROMPT}. Shorten the message.`;
     const result = await this.session.send({ id, ...prompt });
     if (!result.ok) return result.error;
     this.inspector.setTransport(result.transport);

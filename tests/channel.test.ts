@@ -4,6 +4,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buildGraph } from "../src/canvas/graph/build";
+import { buildPrompt } from "../src/canvas/workspace/actions";
 
 const CLI = join(import.meta.dir, "..", "bin", "design-studio");
 const scratch = mkdtempSync(join(tmpdir(), "design-studio-channel-"));
@@ -137,6 +139,39 @@ test("a project prompt from the canvas page reaches the session with scope and n
   const state = await (await fetch(`${base}api/chat`, { headers: { "x-design-studio-token": token } })).json();
   expect(state.messages.find((m: { id: string }) => m.id === "project-0001")).toMatchObject({ from: "user", context: { scope: "project" } });
   expect(state.messages.find((m: { id: string }) => m.id === "message-0001")).toMatchObject({ context: { target: "home", draft: "hero", version: 1 } });
+});
+
+test("the generated preview line reaches the session unchanged, and the 8000 limit counts the whole composed request", async () => {
+  const preview = { width: 768, height: 1024, theme: "light" as const };
+  const captured = { node: undefined, selection: null, intent: { kind: "new-variant", first: false } as const, preview };
+  const project = buildPrompt(captured, "A calmer tablet direction")!;
+  expect(project.context).toEqual({ scope: "project" });
+  expect(project.text).toStartWith("Canvas preview: 768x1024, light\n");
+  expect(await (await post({ id: "preview-0001", ...project })).json()).toEqual({ ok: true, transport: "channel" });
+  const event = await waitFor(
+    () => lines.find((line) => (line as { params?: { meta?: { message_id?: string } } }).params?.meta?.message_id === "preview-0001") as { params: { content: string; meta: Record<string, string> } } | undefined,
+    "preview channel event",
+  );
+  expect(event.params.content).toBe(project.text);
+  expect(event.params.meta).toEqual({ scope: "project", message_id: "preview-0001" });
+
+  const [node] = buildGraph([{ target: "home", drafts: [{ target: "home", id: "hero", meta: {}, metaError: null, versions: [1], versionHashes: { 1: "h1" } }] }]);
+  const refine = buildPrompt({ node, selection: null, intent: null, preview: { width: 390, height: 844, theme: "dark" } }, "Tighter spacing")!;
+  expect(refine.text.split("\n")[0]).toBe("Canvas preview: 390x844, dark");
+  expect(await (await post({ id: "preview-0002", ...refine })).json()).toEqual({ ok: true, transport: "channel" });
+  const refined = await waitFor(
+    () => lines.find((line) => (line as { params?: { meta?: { message_id?: string } } }).params?.meta?.message_id === "preview-0002") as { params: { content: string } } | undefined,
+    "refine channel event",
+  );
+  expect(refined.params.content).toBe(refine.text);
+
+  // The bound applies to the composed text, so the generated line counts against it.
+  const overhead = buildPrompt(captured, "")!.text.length;
+  const at = (length: number) => buildPrompt(captured, "x".repeat(length - overhead))!;
+  expect([at(8000).text.length, at(8001).text.length]).toEqual([8000, 8001]);
+  const accepted8000 = await post({ id: "preview-0003", ...at(8000) });
+  const refused8001 = await post({ id: "preview-0004", ...at(8001) });
+  expect([accepted8000.status, refused8001.status]).toEqual([200, 400]);
 });
 
 test("a retry through the canvas with the same id is acknowledged but shown and delivered once", async () => {

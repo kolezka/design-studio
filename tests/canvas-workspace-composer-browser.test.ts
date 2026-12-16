@@ -43,7 +43,7 @@ function draft(target: string, version: number) {
   writeFileSync(join(dir, `v${version}.html`), `<!doctype html><h1>${target} v${version}</h1>`);
 }
 
-async function start(history = false) {
+async function start(history = false, query = "") {
   root = mkdtempSync(join(tmpdir(), "workspace-composer-"));
   draft("home", 1);
   draft("settings", 1);
@@ -58,7 +58,7 @@ async function start(history = false) {
     if (next.done) throw new Error(`canvas exited: ${await new Response(server.stderr).text()}`);
     out += new TextDecoder().decode(next.value);
   }
-  await run("open", address[0] + (history ? "&view=history&static=1" : ""));
+  await run("open", address[0] + (history ? "&view=history&static=1" : "") + query);
   if (history) await until(`!!document.querySelector('[data-node="home/alpha/v1"] button')`);
   else {
     await shown("home", 1);
@@ -69,6 +69,7 @@ async function start(history = false) {
 
 const current = `document.querySelector('#primaryBox iframe:not(.staged)')`;
 const composer = `({ description: document.querySelector('#description').value, request: document.querySelector('#request').value })`;
+const firstLine = `document.querySelector('#request').value.split('\\n')[0]`;
 async function shown(target: string, version: number) {
   await until(`${current}?.getAttribute('src')?.includes('/${target}/alpha/v${version}.html?') && document.querySelector('#chatDraft').textContent.endsWith('v${version}')`);
 }
@@ -130,15 +131,32 @@ browserTest("a fork draft survives a live advance and Retry uses the captured re
   await shown("home", 2);
   expect(await evaluate(composer)).toMatchObject({ description: "Make a quieter fork", request: expect.stringContaining("fork design draft home/alpha (v2)") });
 
+  // Preview follows the header without resetting the typed text or the intent.
+  await click("#phone");
+  await click("#dark");
+  expect(await evaluate(composer)).toMatchObject({ description: "Make a quieter fork", request: expect.stringContaining("fork design draft home/alpha (v2)") });
+  expect(await evaluate(firstLine)).toBe("Canvas preview: 390x844, dark");
+  const copied = (await evaluate(composer)).request;
+
   await click("#send");
   await until(`window.promptCalls.length === 1`);
   const sent = await evaluate(`promptCalls[0].request`);
-  expect(sent).toMatchObject({ context: { target: "home", draft: "alpha", version: 2 }, text: expect.stringContaining("New direction: Make a quieter fork") });
+  // Field checks, not toMatchObject: Bun's asymmetric matchers can replace fields on the received object.
+  expect(sent.context).toEqual({ target: "home", draft: "alpha", version: 2 });
+  expect(sent.text).toContain("New direction: Make a quieter fork");
+  expect(sent.text.split("\n")[0]).toBe("Canvas preview: 390x844, dark");
+  expect(sent.text).toBe(copied);
   await type("A follow-up while sending");
   draft("home", 3);
   await shown("home", 3);
   expect(await evaluate(composer)).toMatchObject({ description: "A follow-up while sending", request: expect.stringContaining("fork design draft home/alpha (v3)") });
   expect(await evaluate(`document.querySelector('#send').disabled`)).toBe(true);
+  // The retry follows the original send, not the header.
+  await click("#tablet");
+  await click("#light");
+  expect(await evaluate(firstLine)).toBe("Canvas preview: 768x1024, light");
+  expect(await evaluate(composer)).toMatchObject({ description: "A follow-up while sending", request: expect.stringContaining("fork design draft home/alpha (v3)") });
+  expect(await evaluate(`document.querySelector('#chatIntent').hidden`)).toBe(false);
   await evaluate(`settlePrompt(0, false)`);
   await until(`document.querySelector('.chat-message')?.dataset.delivery === 'failed'`);
   await click(".chat-retry");
@@ -152,6 +170,32 @@ browserTest("a fork draft survives a live advance and Retry uses the captured re
   expect((await evaluate(composer)).description).toBe("");
   await click("#forkVariant");
   expect((await evaluate(composer)).description).toBe("");
+
+  // A new variant is a project prompt: current settings, no draft.
+  await click("#cancelIntent");
+  await click("#newVariant");
+  await type("A calmer direction");
+  await click("#send");
+  await until(`window.promptCalls.length === 3`);
+  const project = await evaluate(`promptCalls[2].request`);
+  expect(project.context).toEqual({ scope: "project" });
+  expect(project.text).toStartWith("Canvas preview: 768x1024, light\n");
+  expect(project.text).not.toContain("home/alpha");
+}, 30_000);
+
+browserTest("an embedded canvas that follows the system theme updates the request without losing the text", async () => {
+  await start(false, "&theme=auto");
+  await run("set", "media", "light");
+  await until(`${firstLine} === 'Canvas preview: 1440x900, light'`);
+  await type("Follow the host");
+  await run("set", "media", "dark");
+  await until(`${firstLine} === 'Canvas preview: 1440x900, dark'`);
+  expect((await evaluate(composer)).description).toBe("Follow the host");
+  // An explicit pick stops following the system.
+  await click("#light");
+  await run("set", "media", "light");
+  await run("set", "media", "dark");
+  expect(await evaluate(firstLine)).toBe("Canvas preview: 1440x900, light");
 }, 30_000);
 
 browserTest("legacy history resets text when the active node changes", async () => {

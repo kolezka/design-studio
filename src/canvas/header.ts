@@ -6,6 +6,9 @@ export interface PreviewSize {
   height: number;
 }
 
+/** What the preview shows: the size and the resolved theme, never "auto". */
+export type PreviewSettings = PreviewSize & { theme: Theme };
+
 const DEVICES: Record<string, PreviewSize> = {
   desktop: { width: 1440, height: 900 },
   tablet: { width: 768, height: 1024 },
@@ -48,6 +51,11 @@ export class Header {
 
   get currentTheme(): Theme {
     return this.theme;
+  }
+
+  /** A fresh copy each time, so a captured request never changes with the header. */
+  get currentPreview(): PreviewSettings {
+    return { width: this.size.width, height: this.size.height, theme: this.theme };
   }
 
   private setTheme(theme: Theme): void {

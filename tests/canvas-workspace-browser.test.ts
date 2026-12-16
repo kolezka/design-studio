@@ -169,6 +169,7 @@ test.skipIf(!enabled)("revision history: inspect, compare and restore as the nex
   const restoring = await evaluate(STATE);
   expect(restoring).toMatchObject({ chat: true, intent: "Restore v1 as the next revision", description: "Restore v1 as the next revision.", focus: "description" });
   expect(await evaluate(`document.querySelector('#request').value`)).toContain("content of v1");
+  expect(await evaluate(`document.querySelector('#request').value`)).toStartWith("Canvas preview: 1440x900, light\nPlease restore design draft home/a:");
 
   // Moving to another revision drops a restore that named the old one.
   await click("#backToLatest");
@@ -210,6 +211,7 @@ test.skipIf(!enabled)("an empty project offers the first variant through the pro
   const request = await evaluate(`document.querySelector('#request').value`);
   expect(request).toContain("the first variant");
   expect(request).toContain("Calm and minimal");
+  expect(request).toStartWith("Canvas preview: 1440x900, light\nPlease create the first variant");
 }, 60_000);
 
 test.skipIf(!enabled)("live updates: a new revision replaces the preview in place; elsewhere it is offered, not jumped to", async () => {
