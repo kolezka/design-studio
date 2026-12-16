@@ -53,7 +53,7 @@ For every newly created version that has a source, explicitly record its exact p
 
 Preserve existing HTML files and metadata. Legacy draft-level `parent` is a fallback for a first version only when the referenced parent draft has exactly one existing version. If it has multiple versions, the first-version parent is ambiguous and remains unresolved; do not silently choose the latest. For a subsequent version with no version entry, infer the previous numbered existing version in the same draft, and display that edge as dashed and inferred. An explicit entry without a parent marks a root instead. Do not write inferred edges back as explicit facts.
 
-Missing or invalid references and cycles must produce warnings rather than silently asserting a lineage. Ambiguous legacy parents also produce a warning. Inspect the actual nodes and edges in the browser canvas after creating or changing drafts, including the selected parent version and any inferred edges or warnings. A metadata edit alone is not graph verification.
+Missing or invalid references and cycles must produce warnings rather than silently asserting a lineage. Ambiguous legacy parents also produce a warning. When the graph is verified (step 8 of `SKILL.md`: the first round, terminal iterations and Validate), inspect the actual nodes and edges in the browser canvas, including the selected parent version and any inferred edges or warnings. A metadata edit alone is not graph verification, so a Sketch or Refine reports its parent as recorded, not as verified.
 
 ## The HTML file
 

@@ -92,7 +92,11 @@ test("the channel declares itself and stays on a handshake Claude Code delivers 
   const { result } = await call("initialize", { protocolVersion: "2026-07-28", capabilities: {}, clientInfo: { name: "test", version: "1" } });
   expect(result?.protocolVersion).toBe("2025-06-18");
   expect(result?.capabilities).toEqual({ experimental: { "claude/channel": {} }, tools: {} });
-  expect(String(result?.instructions)).toContain("canvas_reply");
+  const instructions = String(result?.instructions);
+  expect(instructions).toContain("canvas_reply");
+  expect(instructions).toContain("checks pending");
+  expect(instructions).toContain("same message_id");
+  expect(instructions).not.toContain("When done, call canvas_reply again with a one or two sentence summary.");
   send({ method: "notifications/initialized" });
   const tools = await call("tools/list");
   expect((tools.result?.tools as { name: string }[]).map((tool) => tool.name)).toEqual(["canvas_reply"]);

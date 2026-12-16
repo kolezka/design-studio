@@ -75,6 +75,24 @@ test.skipIf(!claude)("marketplace-installed skill serves its bootstrap from an u
   expect({ code, error }).toEqual({ code: 0, error: "" });
 }, 20_000);
 
+test.skipIf(!claude)("marketplace-installed skill makes Sketch the canvas default and keeps --all for the whole set", async () => {
+  const { installed } = await fixture();
+  const read = (root: string, path: string) => readFileSync(join(root, "skills", "design-studio", path), "utf8");
+  // The installed copy must be the source under test, or the assertions below prove nothing.
+  for (const path of ["SKILL.md", "references/review.md", "references/draft-contract.md"]) expect(read(installed, path)).toBe(read(repository, path));
+  const skill = read(installed, "SKILL.md");
+  const review = read(installed, "references/review.md");
+  const contract = read(installed, "references/draft-contract.md");
+  expect(skill).toMatch(/Sketch[\s\S]*Refine[\s\S]*Validate/);
+  expect(skill).not.toContain("After fixes, run `--all` again");
+  expect(review).not.toContain("Ending each round with `--all` guarantees that");
+  expect(skill).toContain("checks pending");
+  expect(skill).toContain("Canvas preview:");
+  expect(skill).toContain("1440 x 900 light");
+  expect(review).toContain("--out");
+  expect(contract).not.toContain("Inspect the actual nodes and edges in the browser canvas after creating or changing drafts");
+}, 20_000);
+
 test.skipIf(!claude || !browser || !chrome)("marketplace-installed skill bootstraps a rendered graph in a browser", async () => {
   const { url } = await fixture();
   await runBrowser("open", `${url}?view=history&static=1`);

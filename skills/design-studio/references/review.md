@@ -6,18 +6,21 @@
 design-studio shot --all .design                       # latest version of every draft, light and dark, plus shots/sheet-<theme>-1440x900.png
 design-studio shot --all .design --width 390 --height 844 --theme light   # phone pass
 design-studio shot .design/drafts/<target>/<draft>/v2.html --theme dark --height 1800   # one draft, long page
+design-studio shot .design/drafts/<target>/<draft>/v5.html --width 390 --height 844 --theme dark --out .design/shots/checks/<target>-<draft>-v5-dark-390x844-<run>.png   # Sketch check of one canvas edit
 ```
+
+Which command a round needs depends on the mode in `SKILL.md`: the whole latest set with `--all` for a first round, a terminal review or a review of the entire set; individual files with a fresh `--out` for Sketch, Refine and scoped Validate.
 
 Open the PNGs with the file-reading tool and look at them. The sheets give the overview; open the single PNG wherever the sheet shows something odd or too small to judge.
 
 - Exit 1: no screenshot. Fix the cause; do not review from the source instead.
-- Exit 4: the PNGs exist but a page threw, and the error is printed. A Tailwind error leaves the page unstyled: `@apply` works only with Tailwind utilities, so define reusable classes with `@utility`.
+- Exit 4: the PNGs exist but a page threw, and the error is printed. That is a failed check, not a verified render. A Tailwind error leaves the page unstyled: `@apply` works only with Tailwind utilities, so define reusable classes with `@utility`.
 - `--height` sets the visible area; file names carry width and height (`v2-dark-1440x1800.png`). Below 500 px the draft is drawn in a frame of the exact width, and the grey strip on the right is not part of the design.
-- Every render you describe must be newer than the HTML it shows. Ending each round with `--all` guarantees that.
+- Every render you describe must be newer than the HTML it shows. Render to a fresh `--out` path after the last write, and discard the result if the file's hash changed during the run.
 
 ## Checklist
 
-Fix every failed item, render again, and look again.
+A full round works through every item. Sketch looks only at the requested change, clipping and readability in the changed view. Fix every failed item, render the changed files again at the same scope, and look again.
 
 1. **First glance.** The most important thing on the screen is the most prominent one. One primary action per area.
 2. **Content.** Real labels and data from `context.md`. Every element the code lacks is in `proposed`.

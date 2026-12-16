@@ -11,6 +11,25 @@ bun test             # everything, about a minute
 
 The tests cover the canvas: ordering, the latest version, the style line, a malformed `meta.json` shown as an error, only draft files served, a foreign `Host` refused, and the theme and size switches. When Chrome and `agent-browser` are installed, browser tests also check that previews really render.
 
+`tests/canvas-installed-skill.test.ts` installs the plugin from this checkout into a temporary Claude config and checks that the installed skill files match the source before asserting on the review policy. Those assertions check wording, not agent behavior.
+
+## Measuring canvas iteration
+
+Compare the old and new procedure on the same disposable multi-variant brief, model, machine and browser, from equivalent starting revisions. Run each case at least three times per procedure:
+
+- a small visual edit, such as less toolbar padding on one version;
+- a larger rearrangement of one view.
+
+Record for every run: the request, preview size and theme, model, machine, browser, the exact `shot` arguments, completion and any failure. Time these intervals separately:
+
+| Interval | Starts | Ends |
+| --- | --- | --- |
+| Visible content | Send is clicked | The intended editor shows the correct new content. File creation, an acknowledgement or a placeholder does not count |
+| HTML production | The agent starts writing `vN.html` | The file is completely written |
+| Review | Send is clicked | The check result reply arrives |
+
+Report every run and the median per case and procedure. Measure hidden-tab recovery separately from foreground latency. Targets of 15 to 30 seconds for a small change and 1 to 2 minutes for a larger one are goals, not results.
+
 ## Bumping the version
 
 The version lives in `.claude-plugin/plugin.json` and `dsh/package.json`, and both must match. Claude Code only offers an update when it changes.
