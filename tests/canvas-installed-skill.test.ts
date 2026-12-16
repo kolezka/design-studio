@@ -98,6 +98,10 @@ test.skipIf(!claude)("marketplace-installed skill makes Sketch the canvas defaul
   expect(steps).toEqual([...steps].sort((a, b) => a - b));
   expect(skill).toContain("A review-only request, such as `Validate: check v4`, checks that existing revision: no Write, no publication notice and no fix");
   expect(skill).toContain("Sizes or themes the user states in the request override it.");
+  // Without background execution the blocking warning goes where each branch replies: never a publish notice for review-only.
+  expect(skill).toContain("Without background execution, the acknowledgement of a review-only request says the check runs next and blocks new messages; nothing is published.");
+  expect(skill).toContain("Without background execution, an edit's publish notice says the check runs next and blocks new messages, then the check runs.");
+  expect(skill).not.toContain("Without a background facility, say in the publish notice that the review runs next and is blocking, then run it.");
 }, 20_000);
 
 test.skipIf(!claude || !browser || !chrome)("marketplace-installed skill bootstraps a rendered graph in a browser", async () => {
