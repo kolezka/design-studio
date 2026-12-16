@@ -39,7 +39,9 @@ Without a reachable session the dock says so, and Copy as text instead gives you
 
 Every message starts with the preview size and theme you have selected, such as `Canvas preview: 390x844, dark`. Claude uses them for the check and treats them as data, not as part of your request. Sizes or themes you write in the message win.
 
-| Start your message with | Claude writes the next revision, then checks |
+For an edit, Claude writes the next revision before checking it. A review request such as `Validate: check v4` checks v4 without creating v5 or applying fixes.
+
+| Start your message with | What Claude checks |
 | --- | --- |
 | nothing (Sketch) | One screenshot of the changed view at your preview size and theme, in the background |
 | `Refine:` | The changed view, its states and keyboard access, in both themes at your size and one contrasting preset |
