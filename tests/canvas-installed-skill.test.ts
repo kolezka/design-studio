@@ -106,8 +106,9 @@ test.skipIf(!claude)("marketplace-installed skill makes Sketch the canvas defaul
   expect(skill).toContain("Only when the user explicitly asks to edit a named version in place, overwrite that one file and keep its existing `meta.versions` entry; never make a version its own parent, and never extend that permission to other versions.");
   expect(skill).toContain("A restore always adds a new version, even when the request says in place.");
   expect(skill).toContain("unless the user explicitly asks to edit that version in place");
-  // Finding 2: checks and fixes follow the exact file written.
-  expect(skill).toContain("Record the content identity of the exact file written");
+  const check = skill.slice(steps[4], skill.indexOf("7. **Read the result.**"));
+  expect(check).toContain("For each file in scope, use the existing revision selected for review-only requests or the exact file written for edits.");
+  expect(check).toContain("one run per file and setting");
   expect(skill).toContain("write it as in step 4 and check the exact file written again at the same scope");
   // Finding 3: the publish notice uses the same transport split as steps 1 and 8.
   expect(skill).toContain("5. **Publish notice** after the Write completes, on the message's own transport: in Claude Code `canvas_reply` with the same `message_id`; for DSH or a pasted request, the host conversation.");
