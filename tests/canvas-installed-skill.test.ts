@@ -91,6 +91,13 @@ test.skipIf(!claude)("marketplace-installed skill makes Sketch the canvas defaul
   expect(skill).toContain("1440 x 900 light");
   expect(review).toContain("--out");
   expect(contract).not.toContain("Inspect the actual nodes and edges in the browser canvas after creating or changing drafts");
+  expect(skill).toContain("An unqualified canvas edit is a **Sketch**");
+  // Branch before any write: a review-only request checks the existing revision.
+  const steps = ["2. **Resolve**", "3. **Branch**", "4. **Write**", "5. **Publish notice**", "6. **Check in the background.**"].map((step) => skill.indexOf(step));
+  expect(steps.every((index) => index > 0)).toBe(true);
+  expect(steps).toEqual([...steps].sort((a, b) => a - b));
+  expect(skill).toContain("A review-only request, such as `Validate: check v4`, checks that existing revision: no Write, no publication notice and no fix");
+  expect(skill).toContain("Sizes or themes the user states in the request override it.");
 }, 20_000);
 
 test.skipIf(!claude || !browser || !chrome)("marketplace-installed skill bootstraps a rendered graph in a browser", async () => {

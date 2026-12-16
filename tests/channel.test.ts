@@ -97,6 +97,14 @@ test("the channel declares itself and stays on a handshake Claude Code delivers 
   expect(instructions).toContain("checks pending");
   expect(instructions).toContain("same message_id");
   expect(instructions).not.toContain("When done, call canvas_reply again with a one or two sentence summary.");
+  // The skill resolves mode, scope and settings; the channel must not override it.
+  expect(instructions).toContain("Resolve the mode, scope and render settings with the design-studio skill, including sizes, themes or a mode the user states");
+  expect(instructions).not.toContain("at the size and theme of the request's \"Canvas preview:\" line");
+  expect(instructions).toContain("A review-only request checks the existing revision: no Write, no publication notice and no fix");
+  expect(instructions).toContain("Without a mode, an edit is a Sketch");
+  const order = ["write the complete next version", "checks pending", "in the background"].map((phrase) => instructions.indexOf(phrase));
+  expect(order.every((index) => index > 0)).toBe(true);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
   send({ method: "notifications/initialized" });
   const tools = await call("tools/list");
   expect((tools.result?.tools as { name: string }[]).map((tool) => tool.name)).toEqual(["canvas_reply"]);
