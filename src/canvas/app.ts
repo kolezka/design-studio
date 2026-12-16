@@ -527,7 +527,8 @@ export class CanvasApp {
   private receiveInWorkspace(source: MessageEventSource, data: unknown, port?: MessagePort): void {
     const staged = this.workspace.stagedFrom(source);
     if (staged) {
-      if (readDraftMessage(data, staged.dataset.nonce)?.kind !== "ready") return port?.close();
+      // A second ready in the same attempt is dropped before anything is sent to the frame.
+      if (readDraftMessage(data, staged.dataset.nonce)?.kind !== "ready" || !this.workspace.acceptsReady(staged)) return port?.close();
       staged.dataset.ready = staged.dataset.nonce;
       this.previews.applyTheme(staged);
       this.workspace.commit(staged, port);

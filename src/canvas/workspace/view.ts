@@ -191,16 +191,29 @@ export class WorkspaceView {
     return this.staged && this.staged.contentWindow === source ? this.staged : null;
   }
 
+  /**
+   * The staged frame has not had a ready accepted yet in this attempt. Once one is, a later one,
+   * possibly from a different document in the same frame, is ignored: only the first channel confirms.
+   */
+  acceptsReady(frame: HTMLIFrameElement): boolean {
+    return this.staged === frame && this.stagedReady !== frame;
+  }
+
+  /** A validated window ready from the staged frame. */
   commit(frame: HTMLIFrameElement, port?: MessagePort): void {
-    if (this.staged !== frame || !document.hidden) port?.close();
-    if (this.staged !== frame) return;
+    if (!this.acceptsReady(frame) || !document.hidden) port?.close();
+    if (!this.acceptsReady(frame)) return;
     // A hidden page cannot show the swap, so it cannot change what requests are about yet.
     if (document.hidden) {
-      this.stagedPort?.close();
       this.stagedReady = frame;
       this.stagedPort = port ?? null;
       return;
     }
+    this.promote(frame);
+  }
+
+  /** Shows the staged frame in place of the current one. Callers have validated its readiness. */
+  private promote(frame: HTMLIFrameElement): void {
     const old = this.primary;
     const from = old && this.frameNodes.get(old);
     const to = this.frameNodes.get(frame);
@@ -519,7 +532,7 @@ export class WorkspaceView {
       port.onmessage = (event) => {
         if (generation !== this.stageGeneration || this.stagedPort !== port || !current() || document.hidden || this.stagedReady !== frame) return;
         if (!isRecord(event.data) || event.data.type !== MESSAGE.ready || event.data.id !== generation || !nonce || event.data.nonce !== nonce) return;
-        this.commit(frame);
+        this.promote(frame);
       };
       port.postMessage({ type: MESSAGE.ready, id: generation });
     };

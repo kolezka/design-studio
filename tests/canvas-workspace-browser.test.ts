@@ -564,7 +564,8 @@ async function rightClickShown() {
 }
 
 /** Staged v1 reports ready while hidden, then its frame gets a new document before the page is shown again. */
-async function navigatedAfterReady(mode: "blank" | "script") {
+/** `release` replays the replacement's own real ready, while hidden or just after the page shows again. */
+async function navigatedAfterReady(mode: "blank" | "script", release?: "hidden" | "resumed") {
   await start(() => {
     draft("home", "s", { variant: "solo", versions: { v1: {}, v2: { parent: { draft: "s", version: 1 } } } }, [1, 2]);
     // Leaves on request, after the bridge has reported ready. The scripted target keeps the address's nonce.
@@ -600,7 +601,9 @@ async function navigatedAfterReady(mode: "blank" | "script") {
   await evaluate(`document.querySelector('#primaryBox iframe.staged').contentWindow.postMessage('${mode}', '*')`);
   await until(`${loads} === 2`, "staged frame navigated");
   if (mode === "script") await until(`__held.length === 2`, "replacement announced ready itself");
+  if (release === "hidden") await evaluate(`__release(1)`);
   await evaluate(`__setHidden(false)`);
+  if (release === "resumed") await evaluate(`__release(1)`);
   await Bun.sleep(1000);
   const resumed = await evaluate(STAGED);
   expect(resumed.request).toContain("home/s (v2)");
@@ -619,3 +622,5 @@ async function navigatedAfterReady(mode: "blank" | "script") {
 
 test.skipIf(!enabled)("a staged document that reported ready while hidden and then went blank is not shown on return", () => navigatedAfterReady("blank"), 60_000);
 test.skipIf(!enabled)("a staged document that reported ready while hidden and was replaced by a scripted page is not shown on return", () => navigatedAfterReady("script"), 60_000);
+test.skipIf(!enabled)("the replacement's own ready, released while hidden, neither replaces the first channel nor is shown", () => navigatedAfterReady("script", "hidden"), 60_000);
+test.skipIf(!enabled)("the replacement's own ready, released just after return, does not bypass confirmation", () => navigatedAfterReady("script", "resumed"), 60_000);
