@@ -14,13 +14,15 @@ import type { VersionNode } from "./graph/types";
 import { versionKey } from "./graph/types";
 import { Header } from "./header";
 import { Inspector, type Refusal } from "./inspector";
-import { followDrafts } from "./live-updates";
+import { followDrafts, showLive } from "./live-updates";
 import { Previews, selectAtPagePoint, setSelectMode } from "./previews";
 import { readDraftMessage, type Selection } from "./request";
 import { Session } from "./session";
+import { UnreadReplies } from "./unread";
 import { Viewport } from "./viewport";
 import { buildPrompt, type Captured, type Intent } from "./workspace/actions";
 import { chooseEntry, groupVariants, readCreatedAt, type VariantEntry } from "./workspace/model";
+import { WorkspaceShell } from "./workspace/shell";
 import { WorkspaceStore } from "./workspace/store";
 import { WorkspaceView } from "./workspace/view";
 
@@ -55,6 +57,10 @@ export class CanvasApp {
   private intent: Intent = null;
   /** Version and file the current selection was made in. */
   private selectionSource = "";
+  private readonly unread = new UnreadReplies();
+  /** The chat history has loaded: replies after this point arrive live. */
+  private chatLoaded = false;
+  private shell: WorkspaceShell | null = null;
 
   private readonly header: Header;
   private readonly previews: Previews;
@@ -71,6 +77,7 @@ export class CanvasApp {
     },
     // The same builder as Send, so the copied text is exactly what would be sent.
     compose: (description, captured) => buildPrompt(captured as Captured, description)?.text ?? "",
+    renderRevision: (revision, card) => !this.history && this.workspace.revisionCard(revision, card),
   });
   private readonly store: WorkspaceStore;
   private readonly workspace: WorkspaceView;
@@ -123,8 +130,8 @@ export class CanvasApp {
       },
       onShownChange: (advance) => this.shownChanged(advance),
       onIntent: (intent, prefill) => this.startIntent(intent, prefill),
-      onToggleChat: () => (byId("inspector").hidden ? this.openChat() : this.closeInspector()),
       onSelectElement: (node, frame) => this.toggleWorkspaceSelecting(node, frame),
+      onFullPreview: (node) => this.openFullPreview(node),
       onDone: (key, done) => void this.setDone(key, done),
       onViewed: (key) => this.store.rememberViewed(key),
       onPreviewFailed: (message) => announce(message),
@@ -139,14 +146,39 @@ export class CanvasApp {
     } else {
       document.querySelector<HTMLElement>(".layout")!.hidden = true;
       this.workspace.root.hidden = false;
-      this.inspector.moveInto(this.workspace.root);
+      this.inspector.moveInto(byId("chatColumn"));
+      byId("sessionLine").append(byId("chatStatus"));
       this.workspace.root.append(byId("status"));
       const params = new URLSearchParams(location.search);
       params.set("view", "history");
       byId<HTMLAnchorElement>("historyLink").href = `?${params}`;
-      onClick("cancelIntent", () => {
-        this.setIntent(null);
-        announce("Action cancelled and draft discarded");
+      this.shell = new WorkspaceShell(`design-studio:chat:${this.bootstrap.root}`, {
+        onChatVisibility: (visible) => this.chatVisibility(visible),
+      });
+      this.shell.apply();
+      byId<HTMLSelectElement>("intentPicker").addEventListener("change", (event) => this.pickIntent((event.target as HTMLSelectElement).value));
+      // The clear button belongs to the chip, ahead of the selectors list the inspector added.
+      byId("selection").after(byId("clearSelection"));
+      onClick("clearSelection", () => {
+        this.selection = null;
+        this.showRequest();
+        announce("Selection cleared");
+      });
+      onClick("peekOpen", () => this.shell?.expand());
+      onClick("peekDismiss", () => {
+        const latest = this.unread.latest;
+        if (latest) this.readReply(latest.id);
+      });
+      onClick("peekShow", () => {
+        const latest = this.unread.latest;
+        if (latest?.revision) this.workspace.showRevision(latest.revision.target, latest.revision.draft, latest.revision.version);
+        if (latest) this.readReply(latest.id);
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && this.selectingIn === this.workspace.primaryFrame && this.selectingIn && !byId<HTMLDialogElement>("dialog").open) {
+          this.stopSelecting();
+          this.workspace.setSelecting(false);
+        }
       });
       void this.enterWorkspace();
     }
@@ -156,7 +188,11 @@ export class CanvasApp {
     window.addEventListener("message", (event) => this.receive(event));
     document.addEventListener("pointerdown", (event) => this.forwardPress(event), true);
     // `?static` gives tests a page that never changes under them.
-    if (new URLSearchParams(location.search).has("static")) return;
+    if (new URLSearchParams(location.search).has("static")) {
+      showLive("off");
+      return;
+    }
+    showLive("connecting");
     followDrafts(this.bootstrap.root, {
       onDrafts: (targets) => {
         this.targets = targets;
@@ -164,10 +200,15 @@ export class CanvasApp {
       },
       onActivity: (writing) => this.setWriting(writing),
       onChat: (message) => this.receiveChat(message),
+      onLive: (state) => showLive(state),
     }, this.bootstrap.promptToken);
     void this.session.state().then(({ transport, messages }) => {
       this.inspector.setTransport(transport);
-      for (const message of messages) this.inspector.receive(message);
+      for (const message of messages) {
+        this.unread.receive(message, false, true);
+        this.inspector.receive(message);
+      }
+      this.chatLoaded = true;
     });
   }
 
@@ -187,8 +228,11 @@ export class CanvasApp {
       this.variants = groupVariants(nodes, readCreatedAt(merged.targets));
       this.workspace.update(this.variants, merged.pending, this.writing);
       this.shownChanged();
+      this.inspector.refreshRevisions();
       return;
     }
+    const variantCount = new Set(nodes.map((node) => node.variant ?? `${node.target}/${node.id}`)).size;
+    byId("historySummary").textContent = `${[...new Set(nodes.map((node) => node.target))].join(", ")} · ${variantCount} ${variantCount === 1 ? "variant" : "variants"} · ${nodes.length} ${nodes.length === 1 ? "version" : "versions"}`;
     const changes = compareGraphs(this.nodes, nodes);
     // A selector picked in the old content may not match the new one.
     if (this.editedKey !== null && changes.stalePreviews.has(this.editedKey) && !previouslyPending.has(this.editedKey)) this.selection = null;
@@ -302,22 +346,123 @@ export class CanvasApp {
     // A new variant is about the project, whatever is open in the editor.
     const node = this.intent?.kind === "new-variant" ? undefined : this.workspace.shownNode();
     this.inspector.show(node, node ? this.selection : null, this.intent, advance, this.header.currentPreview);
-    const chip = byId("chatIntent");
-    chip.hidden = this.intent === null;
-    byId("chatIntentText").textContent = intentLabel(this.intent, node);
+    this.renderIntentPicker(this.workspace.shownNode());
+    const selected = node ? this.selection : null;
+    byId("clearSelection").hidden = !selected;
+    const label = selected ? selectionLabel(selected) : "";
+    this.workspace.setSelectedLabel(label);
+    this.drawSelection(selected, label);
+    this.inspector.refreshRevisions();
+  }
+
+  /** One select over the actions a message can ask for, in place of separate intent chips. */
+  private renderIntentPicker(shown: VersionNode | undefined): void {
+    const picker = byId<HTMLSelectElement>("intentPicker");
+    const options: [string, string][] = shown
+      ? [["edit", "Edit this variant"], ["new-variant", "New variant"], ["fork", `Fork from v${shown.version}`]]
+      : [["edit", "Question"], ["new-variant", this.workspace.hasVariants ? "New variant" : "First variant"]];
+    const latest = this.workspace.latestShownVersion();
+    if (shown && latest !== undefined && shown.version !== latest) options.push(["restore", `Restore v${shown.version}`]);
+    if (this.intent?.kind === "restore" && !options.some(([value]) => value === "restore")) options.push(["restore", `Restore v${this.intent.version}`]);
+    const value = this.intent?.kind ?? "edit";
+    const signature = JSON.stringify([options, value]);
+    if (picker.dataset.signature !== signature) {
+      picker.dataset.signature = signature;
+      picker.replaceChildren(...options.map(([key, text]) => {
+        const option = document.createElement("option");
+        option.value = key;
+        option.textContent = text;
+        option.selected = key === value;
+        return option;
+      }));
+    }
+    picker.value = value;
+    picker.title = intentLabel(this.intent, shown);
+    byId("intentField").hidden = this.history;
+  }
+
+  private pickIntent(value: string): void {
+    const shown = this.workspace.shownNode();
+    if (value === "edit") {
+      this.setIntent(null);
+      announce("Editing this variant");
+    } else if (value === "new-variant") this.startIntent({ kind: "new-variant", first: !this.workspace.hasVariants }, "");
+    else if (value === "fork" && shown) this.startIntent({ kind: "fork" }, "");
+    else if (value === "restore" && shown) this.startIntent({ kind: "restore", version: shown.version }, `Restore v${shown.version} as the next revision.`);
+  }
+
+  /** Outlines the selected element over the preview, scaled like the preview itself. */
+  private drawSelection(selection: Selection | null, label: string): void {
+    const overlay = byId("selOverlay");
+    const frame = this.workspace.primaryFrame;
+    const rect = selection?.rect;
+    if (!rect || !frame || this.history) {
+      overlay.hidden = true;
+      return;
+    }
+    const scale = frame.getBoundingClientRect().width / (parseFloat(frame.style.width) || 1);
+    const box = frame.parentElement!.getBoundingClientRect();
+    const origin = frame.getBoundingClientRect();
+    overlay.style.left = `${origin.left - box.left + rect.x * scale}px`;
+    overlay.style.top = `${origin.top - box.top + rect.y * scale}px`;
+    overlay.style.width = `${Math.max(rect.width * scale, 4)}px`;
+    overlay.style.height = `${Math.max(rect.height * scale, 4)}px`;
+    byId("selOverlayLabel").textContent = label;
+    overlay.hidden = false;
+  }
+
+  /** The chat column showed or hid: what is on screen is read, and the console reflects the rest. */
+  private chatVisibility(visible: boolean): void {
+    if (visible) {
+      for (const id of [...this.unreadIds]) this.inspector.markUnread(id, false);
+      this.unreadIds.clear();
+      this.unread.markAllRead();
+    }
+    this.showUnread();
+  }
+
+  private readonly unreadIds = new Set<string>();
+
+  private readReply(id: string): void {
+    this.unread.markRead(id);
+    this.unreadIds.delete(id);
+    this.inspector.markUnread(id, false);
+    this.showUnread();
+  }
+
+  /** The peek above the console, the dot on its expand button and the count on the Chat tab. */
+  private showUnread(): void {
+    const latest = this.unread.latest;
+    const count = this.unread.count;
+    const peek = byId("peek");
+    peek.hidden = !latest || !!this.shell?.chatVisible;
+    if (latest) {
+      byId("peekMeta").replaceChildren(document.createElement("strong"), ` · ${clockOf(latest.at)} ·`);
+      byId("peekMeta").firstElementChild!.textContent = "Claude Code";
+      byId("peekText").textContent = latest.text;
+      const show = byId("peekShow");
+      show.hidden = !latest.revision;
+      show.textContent = latest.revision ? `Show v${latest.revision.version}` : "";
+    }
+    byId("consoleUnread").hidden = count === 0;
+    const expand = byId("consoleExpand");
+    expand.setAttribute("aria-label", `Open the chat column${count ? `, ${count} unread ${count === 1 ? "reply" : "replies"}` : ""}`);
+    const tab = byId("tabUnread");
+    tab.hidden = count === 0;
+    tab.textContent = String(count);
   }
 
   private closeInspector(): void {
     this.stopSelecting();
-    this.inspector.close();
-    byId("chatToggle").setAttribute("aria-expanded", "false");
+    if (this.shell && !this.fullPreview.isOpen) this.shell.collapse();
+    else this.inspector.close();
     this.workspace.setSelecting(false);
     if (this.fullPreview.isOpen) this.fullPreview.showSelecting(false);
   }
 
   private openChat(): void {
-    this.inspector.open();
-    byId("chatToggle").setAttribute("aria-expanded", "true");
+    if (this.shell && !this.fullPreview.isOpen) this.shell.expand();
+    else this.inspector.open();
   }
 
   /** Builds the prompt from what was captured at Send, so a retry repeats the same action. */
@@ -408,7 +553,13 @@ export class CanvasApp {
   private receiveChat(message: ChatMessage): void {
     // Anything arriving over the event stream came through the channel.
     this.inspector.setTransport("channel");
+    const unread = this.unread.receive(message, this.chatLoaded, !this.shell || this.shell.chatVisible);
     this.inspector.receive(message);
+    if (unread) {
+      this.unreadIds.add(message.id);
+      this.inspector.markUnread(message.id, true);
+    }
+    this.showUnread();
   }
 
   // ---- select mode
@@ -459,6 +610,7 @@ export class CanvasApp {
     this.graph.markSelected(this.editedKey);
     this.showRequest();
     this.previews.load(this.fullPreview.frame, node);
+    this.shell?.holdComposer();
     // The editor stays out of the way until the user picks something.
     this.inspector.moveInto(this.fullPreview.body);
     this.inspector.close();
@@ -480,7 +632,8 @@ export class CanvasApp {
 
   private leaveFullPreview(): void {
     if (this.selectingIn === this.fullPreview.frame) this.stopSelecting();
-    this.inspector.moveInto(byId("canvas"));
+    this.inspector.moveInto(byId(this.history ? "canvas" : "chatColumn"));
+    this.shell?.apply();
   }
 
   // ---- messages from drafts
@@ -512,6 +665,7 @@ export class CanvasApp {
       if (frame === this.selectingIn) setSelectMode(frame, true);
       return;
     }
+    if (message.kind === "rect") return;
     if (message.fromContextMenu) {
       // A right-click picks the draft and the element in one go.
       this.edit(node);
@@ -544,6 +698,13 @@ export class CanvasApp {
       frame.dataset.ready = frame.dataset.nonce;
       this.previews.applyTheme(frame);
       if (frame === this.selectingIn) setSelectMode(frame, true);
+      return;
+    }
+    if (message.kind === "rect") {
+      if (frame === this.workspace.primaryFrame && this.selection) {
+        this.selection = message.rect ? { ...this.selection, rect: message.rect } : { selector: this.selection.selector, text: this.selection.text, items: this.selection.items };
+        this.drawSelection(this.selection, selectionLabel(this.selection));
+      }
       return;
     }
     // Only the editor's preview takes part in the request; selecting does not open the chat.
@@ -597,6 +758,20 @@ function intentLabel(intent: Intent, node: VersionNode | undefined): string {
   if (intent?.kind === "fork") return node ? `Fork v${node.version} into a new variant` : "Fork";
   if (intent?.kind === "restore") return `Restore v${intent.version} as the next revision`;
   return "";
+}
+
+/** `div.card · Trend`: the last step of the selector and the start of its text. */
+function selectionLabel(selection: Selection): string {
+  if (selection.items.length > 1) return `${selection.items.length} elements`;
+  const step = selection.selector.split(/\s*>\s*/).pop() ?? selection.selector;
+  const text = selection.text.replace(/\s+/g, " ").trim();
+  const short = text.length > 24 ? `${text.slice(0, 23)}…` : text;
+  return short ? `${step} · ${short}` : step;
+}
+
+function clockOf(at: number): string {
+  const date = new Date(at);
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
 function fullTitle(node: VersionNode): string {

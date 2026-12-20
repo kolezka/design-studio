@@ -9,17 +9,22 @@
     </style>
   </head>
   <body>
-    <header>
+    <header class="appbar">
       <div class="mark">d</div><strong>design studio</strong><span
         class="project"
         id="project"
-      ></span><div class="head-actions">
-        <nav class="seg" aria-label="Theme">
+      ></span><span class="live" id="liveState" data-state="connecting"><span
+        class="live-dot"
+        aria-hidden="true"
+      ></span><span id="liveText">Connecting</span></span><div class="head-actions" id="headActions">
+        <nav class="seg" aria-label="Preview theme">
           <a id="light">Light</a><a id="dark">Dark</a>
         </nav>
         <nav class="seg" aria-label="Preview size">
-          <a id="desktop">Desktop</a><a id="tablet">Tablet</a><a id="phone"
-          >Phone</a>
+          <a id="desktop" title="Desktop, 1440 x 900">1440</a><a id="tablet" title="Tablet, 768 x 1024">768</a><a
+            id="phone"
+            title="Phone, 390 x 844"
+          >390</a>
         </nav>
       </div>
     </header>
@@ -27,6 +32,9 @@
       <main>
         <div class="topline">
           <h1 class="visually-hidden">Revision history</h1>
+          <strong aria-hidden="true">History</strong>
+          <span class="ws-sub" id="historySummary"></span>
+          <span class="hint-inline">Drag to pan · scroll to zoom</span>
           <div class="topline-actions">
             <a id="workspaceLink" href="./">Back to editor</a>
             <button id="fitTop">Fit canvas</button>
@@ -79,13 +87,15 @@
             <ol class="chat-log" id="chatLog" aria-live="polite" hidden></ol>
             <div class="chat-context" title="Click or right-click an element in the preview, drag a box around several, or use the arrow keys. Nested frames and closed shadow roots cannot be inspected.">
               <span class="chat-chip" id="chatDraft" hidden></span>
-              <span class="chat-chip chat-intent" id="chatIntent" hidden><span id="chatIntentText"></span><button
-                id="cancelIntent"
+              <span class="selection" id="selection">No element selected yet.</span><button
+                id="clearSelection"
+                class="chip-x"
                 type="button"
-                aria-label="Cancel action and discard its draft"
-                title="Cancel action and discard its draft"
-              >×</button></span>
-              <span class="selection" id="selection">No element selected yet.</span>
+                aria-label="Clear selection"
+                title="Clear selection"
+                hidden
+              >&times;</button>
+              <label class="intent" id="intentField" hidden><span class="visually-hidden">Intent</span><select id="intentPicker"></select></label>
             </div>
             <div class="chat-compose">
               <label for="description" class="visually-hidden">What would you change?</label><textarea
@@ -106,48 +116,139 @@
         </section>
       </main>
     </div>
-    <div class="workspace workspace-chat-layout" id="workspace" hidden>
+    <div class="workspace" id="workspace" hidden data-chat="open" data-tab="preview">
+      <nav class="ws-tabs" role="tablist" aria-label="Workspace">
+        <button role="tab" id="tabChat" type="button" aria-selected="false" aria-controls="chatColumn">Chat<span
+          class="ws-count"
+          id="tabUnread"
+          hidden
+        ></span></button><button role="tab" id="tabPreview" type="button" aria-selected="true" aria-controls="workspaceSurface">Preview<span
+          id="tabVersion"
+        ></span></button>
+      </nav>
+      <section class="ws-chat" id="chatColumn" aria-label="Conversation">
+        <div class="ws-switch">
+          <div class="ws-switch-tabs" id="variantTabs" role="group" aria-label="Variants"></div>
+          <button id="boardButton" class="ws-ghost" type="button" aria-expanded="false" aria-label="All variants">All</button>
+          <button
+            id="chatToggle"
+            class="ws-icon"
+            type="button"
+            aria-expanded="true"
+            aria-controls="chatColumn"
+            aria-label="Collapse chat into a floating console"
+            title="Collapse chat"
+          ><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 3v10M11 6.5 9.5 8l1.5 1.5"/></svg></button>
+        </div>
+        <div class="ws-head" id="variantHead">
+          <div class="ws-head-row">
+            <h2 id="variantTitle"></h2><span class="pill" id="variantStatus" hidden></span><span
+              class="pill pill-ok"
+              id="variantDone"
+              hidden
+            >Done</span><span class="ws-spacer"></span><button id="forkVariant" class="link" type="button">Fork</button><button
+              id="doneToggle"
+              type="button"
+              aria-pressed="false"
+            >Mark done</button>
+          </div>
+          <p class="ws-direction" id="variantDirection" hidden></p>
+          <div class="ws-session" id="sessionLine"></div>
+        </div>
+      </section>
       <section class="workspace-surface" id="workspaceSurface" aria-label="Design workspace">
-        <div class="ws-bar" role="toolbar" aria-label="Workspace">
-          <button id="boardButton" type="button">Variants</button>
-          <strong class="ws-title" id="variantTitle"></strong>
+        <div class="ws-bar" role="toolbar" aria-label="Preview" id="previewBar">
+          <strong class="ws-name" id="primaryLabel"></strong>
+          <span class="ws-sub" id="variantTarget"></span>
           <nav class="seg ws-views" id="viewTabs" aria-label="Views"></nav>
-          <span class="ws-activity" id="workspaceActivity"></span>
           <button id="viewChange" type="button" hidden></button>
+          <span class="ws-activity" id="workspaceActivity"></span>
           <span class="ws-spacer"></span>
-          <button id="selectElement" type="button" aria-pressed="false">Select element</button>
+          <button id="selectElement" type="button" aria-pressed="false"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 2l5 12 2-5 5-2z"/></svg><span id="selectText">Select element</span></button>
           <button id="compareToggle" type="button" aria-pressed="false">Compare</button>
-          <button id="forkVariant" type="button">Fork</button>
-          <button id="doneToggle" type="button" aria-pressed="false">Mark done</button>
-          <button id="newVariant" type="button">New variant</button>
-          <button id="chatToggle" type="button" aria-expanded="false" aria-controls="inspector">Chat</button>
-          <a id="historyLink" href="?view=history">History</a>
+          <span class="ws-bar-slot" id="previewControls"></span>
+          <button id="fullPreview" class="ws-icon-btn" type="button" aria-label="Full preview" title="Full preview"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/></svg></button>
+        </div>
+        <div class="ws-banner" id="selectBanner" hidden>
+          <span>Click a part of the preview to attach it to your message.</span>
+          <span class="ws-banner-sel" id="selectedLabel"></span>
+        </div>
+        <div class="ws-notice" id="newerNotice" role="status" hidden>
+          <span class="dot dot-warn" aria-hidden="true"></span>
+          <p><strong id="newerTitle"></strong> <span id="newerDetail"></span></p>
+          <button id="newerView" class="primary" type="button"></button>
+          <button id="newerStay" class="link" type="button"></button>
         </div>
         <p class="ws-error" id="workspaceError" role="alert" hidden></p>
         <div class="ws-editor" id="editor" hidden>
-          <div class="ws-stage">
-            <figure class="ws-pane">
-              <figcaption id="primaryLabel"></figcaption>
-              <div class="ws-frame-box" id="primaryBox" data-fit="contain"></div>
-            </figure>
-            <figure class="ws-pane" id="comparePane" hidden>
-              <figcaption><label for="compareWith">Compare with</label> <select id="compareWith"></select></figcaption>
-              <div class="ws-frame-box" id="compareBox" data-fit="contain"></div>
-            </figure>
+          <div class="ws-bar ws-compare-bar" id="compareBar" hidden>
+            <strong>Compare</strong>
+            <label class="ws-pick">A <select id="compareA"></select></label>
+            <button id="compareSwap" class="ws-icon-btn" type="button" aria-label="Swap A and B" title="Swap A and B">&#8644;</button>
+            <label class="ws-pick">B <select id="compareWith"></select></label>
+            <span class="ws-spacer"></span>
+            <button id="compareExit" type="button">Exit compare</button>
           </div>
-          <aside class="ws-history" aria-labelledby="revisionsTitle">
-            <h2 id="revisionsTitle">Revisions</h2>
+          <div class="ws-stage-wrap">
+            <div class="ws-stage">
+              <figure class="ws-pane" id="primaryPane">
+                <figcaption class="ws-cap" id="primaryCap" hidden></figcaption>
+                <div class="ws-frame-box" id="primaryBox" data-fit="contain"><div
+                  class="ws-sel"
+                  id="selOverlay"
+                  aria-hidden="true"
+                  hidden
+                ><span id="selOverlayLabel"></span></div></div>
+              </figure>
+              <figure class="ws-pane" id="comparePane" hidden>
+                <figcaption class="ws-cap" id="compareCap"></figcaption>
+                <div class="ws-frame-box" id="compareBox" data-fit="contain"></div>
+              </figure>
+            </div>
+            <div class="ws-dock" id="consoleDock" hidden>
+              <div class="ws-peek" id="peek" role="status" hidden>
+                <span class="dot dot-warn" aria-hidden="true"></span>
+                <p><span class="ws-peek-meta" id="peekMeta"></span> <span id="peekText"></span></p>
+                <button id="peekShow" class="link" type="button" hidden></button>
+                <button id="peekOpen" type="button">Open chat</button>
+                <button id="peekDismiss" class="ws-icon" type="button" aria-label="Dismiss">&times;</button>
+              </div>
+              <div class="ws-console" id="console" role="group" aria-label="Console">
+                <button id="consoleExpand" class="ws-icon ws-expand" type="button" aria-label="Open the chat column" title="Open chat"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 3v10M9.5 6.5 11 8l-1.5 1.5"/></svg><span
+                  class="ws-unread-dot"
+                  id="consoleUnread"
+                  hidden
+                ></span></button>
+                <span class="ws-console-slot" id="consoleSlot"></span>
+                <span class="pill" id="consoleStatus" role="status" hidden></span>
+              </div>
+            </div>
+          </div>
+          <nav class="ws-strip" aria-label="Revisions">
             <ol id="revisionList"></ol>
             <button id="backToLatest" type="button" hidden>Back to latest</button>
             <button id="restoreRevision" type="button" hidden>Restore as next revision</button>
-          </aside>
+            <a id="historyLink" class="ws-btn" href="?view=history"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="4" r="2"/><circle cx="4" cy="12" r="2"/><circle cx="12" cy="8" r="2"/><path d="M4 6v4M6 4h2a4 4 0 0 1 4 4"/></svg><span>History graph</span></a>
+          </nav>
         </div>
         <div class="ws-board" id="board" hidden>
-          <ul class="ws-board-list" id="boardList"></ul>
+          <div class="ws-bar">
+            <strong>Variants</strong>
+            <span class="ws-sub" id="boardSummary"></span>
+            <span class="ws-spacer"></span>
+            <button id="boardBack" type="button" hidden></button>
+            <button id="newVariant" class="primary" type="button">New variant</button>
+          </div>
+          <div class="ws-board-scroll">
+            <ul class="ws-board-list" id="boardList"></ul>
+          </div>
         </div>
         <div class="ws-empty" id="workspaceEmpty" hidden>
-          <p>No variants yet. Describe a direction and the agent drafts it.</p>
-          <button id="firstVariant" class="primary" type="button">Create the first variant</button>
+          <div class="ws-empty-card">
+            <h2>No variants yet</h2>
+            <p>Describe a direction in the chat and the agent drafts it. Drafts show up here as they are written.</p>
+            <button id="firstVariant" class="primary" type="button">Create the first variant</button>
+          </div>
         </div>
       </section>
     </div>

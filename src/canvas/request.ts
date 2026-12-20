@@ -1,14 +1,19 @@
 // The change request the user copies into the chat, and the draft messages it is built from.
 import { isRecord } from "../shared/guards";
-import { MESSAGE, type SelectedItem } from "../shared/protocol";
+import { MESSAGE, type Rect, type SelectedItem } from "../shared/protocol";
 import type { VersionNode } from "./graph/types";
 
 /** What the user picked in a preview. `items` lists the elements of a multi-selection. */
 export interface Selection extends SelectedItem {
   items: SelectedItem[];
+  /** Where it is in the draft's viewport, when the draft said; display only. */
+  rect?: Rect;
 }
 
-export type DraftMessage = { kind: "ready" } | { kind: "selection"; fromContextMenu: boolean; selection: Selection };
+export type DraftMessage =
+  | { kind: "ready" }
+  | { kind: "selection"; fromContextMenu: boolean; selection: Selection }
+  | { kind: "rect"; rect: Rect | null };
 
 // A draft can post anything. These bounds keep a hostile one from flooding the request.
 const MAX_SELECTOR = 1000;
@@ -25,17 +30,25 @@ export const NO_SELECTION = "No element selected yet. Click an element, drag a b
 export function readDraftMessage(data: unknown, nonce: string | undefined): DraftMessage | null {
   if (!nonce || !isRecord(data) || data.nonce !== nonce) return null;
   if (data.type === MESSAGE.ready) return { kind: "ready" };
+  if (data.type === MESSAGE.selectionRect) return { kind: "rect", rect: readRect(data.rect) };
   if (data.type !== MESSAGE.selection || !isItem(data, MAX_TEXT)) return null;
   const items = Array.isArray(data.items) && data.items.length <= MAX_ITEMS ? data.items : [];
-  return {
-    kind: "selection",
-    fromContextMenu: data.context === true,
-    selection: {
-      selector: data.selector,
-      text: data.text,
-      items: items.filter((item) => isItem(item, MAX_ITEM_TEXT)).map(({ selector, text }) => ({ selector, text })),
-    },
+  const selection: Selection = {
+    selector: data.selector,
+    text: data.text,
+    items: items.filter((item) => isItem(item, MAX_ITEM_TEXT)).map(({ selector, text }) => ({ selector, text })),
   };
+  const rect = readRect(data.rect);
+  if (rect) selection.rect = rect;
+  return { kind: "selection", fromContextMenu: data.context === true, selection };
+}
+
+/** Finite numbers within a generous page size, or null: the canvas only draws it. */
+function readRect(value: unknown): Rect | null {
+  if (!isRecord(value)) return null;
+  const { x, y, width, height } = value;
+  const ok = [x, y, width, height].every((n) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 100_000);
+  return ok && (width as number) >= 0 && (height as number) >= 0 ? { x: x as number, y: y as number, width: width as number, height: height as number } : null;
 }
 
 function isItem(value: unknown, maxText: number): value is SelectedItem {

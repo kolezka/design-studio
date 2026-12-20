@@ -1,4 +1,4 @@
-// The workspace: an editor for one variant (its views and revisions) and a board of all
+// The workspace: an editor for one variant (its views and revisions) and an overview of all
 // variants. Navigation is the user's: live updates re-render in place and never move focus.
 import type { PreviewSize } from "../card";
 import { titleOf } from "../card";
@@ -10,12 +10,19 @@ import type { VersionNode } from "../graph/types";
 import { versionKey } from "../graph/types";
 import type { Intent } from "./actions";
 import type { Entry, VariantEntry, ViewEntry } from "./model";
+import { type CheckResult, checkLabel, versionInfo } from "./version-info";
 
 export type Screen = "loading" | "editor" | "board" | "empty";
 
 interface Card {
   item: HTMLLIElement;
   open: HTMLButtonElement;
+  latest: HTMLElement;
+  status: HTMLElement;
+  now: HTMLElement;
+  direction: HTMLElement;
+  change: HTMLElement;
+  check: HTMLElement;
   meta: HTMLElement;
   writing: HTMLElement;
   done: HTMLElement;
@@ -34,8 +41,8 @@ export interface WorkspaceHandlers {
    */
   onShownChange(advance?: boolean): void;
   onIntent(intent: Intent, prefill: string): void;
-  onToggleChat(): void;
   onSelectElement(node: VersionNode, frame: HTMLIFrameElement): void;
+  onFullPreview(node: VersionNode): void;
   onDone(key: string, done: boolean): void;
   onViewed(key: string): void;
   onPreviewFailed(message: string): void;
@@ -57,7 +64,10 @@ export class WorkspaceView {
   /** The revision being inspected, or null to follow the latest. */
   private inspected: number | null = null;
   private comparing = false;
-  private compareVersion: number | null = null;
+  /** What B shows: a version of this view by number, or another variant's revision by key. */
+  private compareVersion: number | string | null = null;
+  /** A newer revision of the open view that arrived while an older one is inspected. */
+  private newer: { view: string; version: number } | null = null;
   private done: ReadonlySet<string> = new Set();
   /** Finished revisions seen so far, to notice new ones outside the editor's view. */
   private known: ReadonlySet<string> | null = null;
@@ -101,8 +111,13 @@ export class WorkspaceView {
     private size: PreviewSize,
     private readonly handlers: WorkspaceHandlers,
   ) {
-    onClick("boardButton", () => this.go("board"));
-    onClick("chatToggle", () => handlers.onToggleChat());
+    onClick("boardButton", () => {
+      if (this.screen === "board" && this.activeVariant()) this.openVariant(this.variantKey!);
+      else this.go("board");
+    });
+    onClick("boardBack", () => {
+      if (this.variantKey) this.openVariant(this.variantKey);
+    });
     onClick("newVariant", () => handlers.onIntent({ kind: "new-variant", first: !this.variants.length }, ""));
     onClick("firstVariant", () => handlers.onIntent({ kind: "new-variant", first: !this.variants.length }, ""));
     onClick("viewChange", () => {
@@ -126,6 +141,38 @@ export class WorkspaceView {
       this.compareVersion = null;
       this.render();
     });
+    onClick("compareExit", () => {
+      this.comparing = false;
+      this.render();
+    });
+    onClick("compareSwap", () => {
+      const shown = this.shownNode();
+      const against = this.compareVersion;
+      // Only two revisions of the open view can trade places; A is always the open view.
+      if (!shown || typeof against !== "number") return;
+      this.inspect(against === this.latestVersion() ? null : against);
+      this.compareVersion = shown.version;
+      this.render();
+    });
+    byId<HTMLSelectElement>("compareA").addEventListener("change", (event) => {
+      const version = Number((event.target as HTMLSelectElement).value);
+      const keep = this.compareVersion;
+      this.inspect(version === this.latestVersion() ? null : version);
+      this.compareVersion = keep === version ? null : keep;
+      this.render();
+    });
+    onClick("fullPreview", () => {
+      const node = this.shownNode();
+      if (node) handlers.onFullPreview(node);
+    });
+    onClick("newerView", () => {
+      this.newer = null;
+      this.inspect(null);
+    });
+    onClick("newerStay", () => {
+      this.newer = null;
+      this.render();
+    });
     onClick("backToLatest", () => this.inspect(null));
     onClick("restoreRevision", () => {
       const node = this.shownNode();
@@ -135,7 +182,8 @@ export class WorkspaceView {
       }
     });
     this.compareSelect.addEventListener("change", () => {
-      this.compareVersion = Number(this.compareSelect.value);
+      const value = this.compareSelect.value;
+      this.compareVersion = /^\d+$/.test(value) ? Number(value) : value;
       this.render();
     });
     this.resize.observe(this.primaryBox);
@@ -166,6 +214,11 @@ export class WorkspaceView {
     if (!view) return undefined;
     const inspected = view.revisions.find((node) => node.version === this.inspected && !this.pending.has(node.key));
     return inspected ?? latestUsable(view, this.pending);
+  }
+
+  /** The latest finished version of the open view, while the editor is on screen. */
+  latestShownVersion(): number | undefined {
+    return this.screen === "editor" ? this.latestVersion() : undefined;
   }
 
   get hasVariants(): boolean {
@@ -246,6 +299,92 @@ export class WorkspaceView {
 
   setSelecting(on: boolean): void {
     byId("selectElement").setAttribute("aria-pressed", String(on));
+    byId("selectText").textContent = on ? "Selecting · Esc" : "Select element";
+    byId("selectBanner").hidden = !on;
+    this.root.dataset.selecting = String(on);
+  }
+
+  /** The selection label in the select-mode banner. */
+  setSelectedLabel(text: string): void {
+    byId("selectedLabel").textContent = text ? `Selected: ${text}` : "";
+  }
+
+  /** Opens the view a revision card names, on that version; the latest is followed, not pinned. */
+  showRevision(target: string, draft: string, version: number): void {
+    const viewKey = `${target}/${draft}`;
+    const variant = this.variants.find((entry) => entry.views.some((view) => view.key === viewKey));
+    if (!variant) return;
+    this.openVariant(variant.key, viewKey);
+    const view = variant.views.find((entry) => entry.key === viewKey)!;
+    const latest = latestUsable(view, this.pending);
+    if (this.newer?.view === viewKey && this.newer.version <= version) this.newer = null;
+    this.inspect(latest && latest.version === version ? null : version);
+  }
+
+  /** Starts comparing the open revision with another version of the same view. */
+  compareWith(version: number): void {
+    this.comparing = true;
+    this.compareVersion = version;
+    this.render();
+  }
+
+  /**
+   * Fills a chat card for the agent's message about one revision, from the draft data: what
+   * changed, its check, and actions. False when that version is not on the canvas (yet).
+   */
+  revisionCard(ref: { target: string; draft: string; version: number }, card: HTMLElement): boolean {
+    const viewKey = `${ref.target}/${ref.draft}`;
+    const variant = this.variants.find((entry) => entry.views.some((view) => view.key === viewKey));
+    const view = variant?.views.find((entry) => entry.key === viewKey);
+    const node = view?.revisions.find((entry) => entry.version === ref.version);
+    if (!variant || !view || !node) return false;
+    const info = versionInfo(node);
+    const writing = this.pending.has(node.key) || this.writing.has(node.key);
+    const shown = this.shownNode();
+    const isShown = shown?.key === node.key;
+    const parent = node.parentKey ? parentLabel(node.parentKey, view) : "";
+    const head = create("div", "rev-head");
+    head.append(create("span", "rev-num", `${variant.views.length > 1 || variant.key !== this.variantKey ? `${this.titleOf(variant)} ` : ""}v${node.version}`));
+    head.append(create("span", "rev-sub", [view.target, parent && `parent ${parent}`].filter(Boolean).join(" · ")));
+    const check = writing ? { tone: "pending", text: "Writing" } : checkPill(info.check);
+    if (check) {
+      const pill = create("span", "pill rev-check", check.text);
+      pill.dataset.tone = check.tone;
+      head.append(pill);
+    }
+    const parts: HTMLElement[] = [];
+    if (shown && viewOf(shown) === viewKey && shown.version < node.version && !isShown) parts.push(create("p", "rev-newer", `New while you look at v${shown.version}`));
+    parts.push(head);
+    if (info.change) parts.push(create("p", "rev-change", info.change));
+    if (info.check?.summary) parts.push(create("p", "rev-detail", info.check.summary));
+    const actions = create("div", "rev-actions");
+    const show = create("button", "", isShown ? "Showing" : `Show v${node.version}`);
+    show.type = "button";
+    show.disabled = writing;
+    if (isShown) show.setAttribute("aria-pressed", "true");
+    show.addEventListener("click", () => this.showRevision(ref.target, ref.draft, ref.version));
+    actions.append(show);
+    if (!writing) {
+      const fork = create("button", "link", "Fork");
+      fork.type = "button";
+      fork.addEventListener("click", () => {
+        this.showRevision(ref.target, ref.draft, ref.version);
+        this.handlers.onIntent({ kind: "fork" }, "");
+      });
+      actions.append(fork);
+    }
+    const parentVersion = node.parentKey && view.revisions.find((entry) => entry.key === node.parentKey);
+    if (isShown && parentVersion) {
+      const compare = create("button", "link", `Compare with v${parentVersion.version}`);
+      compare.type = "button";
+      compare.addEventListener("click", () => this.compareWith(parentVersion.version));
+      actions.append(compare);
+    }
+    parts.push(actions);
+    card.replaceChildren(...parts);
+    card.dataset.newer = String(parts[0]?.classList.contains("rev-newer") ?? false);
+    card.closest("li")?.setAttribute("data-newer", card.dataset.newer);
+    return true;
   }
 
   setPreviewSize(size: PreviewSize): void {
@@ -325,6 +464,8 @@ export class WorkspaceView {
           usable.add(node.key);
           if (!this.known || this.known.has(node.key)) continue;
           const onShow = this.screen === "editor" && variant.key === this.variantKey && view.key === this.activeView()?.key;
+          // Looking at an older revision of this view: offered in place, never jumped to.
+          if (onShow && this.inspected !== null) this.newer = { view: view.key, version: node.version };
           if (!onShow) this.change = { variant: variant.key, view: view.key, version: node.version, label: `${this.titleOf(variant)} · ${viewName(variant, view)} v${node.version}` };
         }
       }
@@ -348,19 +489,118 @@ export class WorkspaceView {
     this.editor.hidden = !editor;
     this.board.hidden = this.screen !== "board";
     this.empty.hidden = this.screen !== "empty";
-    for (const id of ["selectElement", "compareToggle", "forkVariant", "doneToggle", "boardButton"]) byId(id).hidden = !editor;
+    for (const id of ["selectElement", "compareToggle", "forkVariant", "doneToggle", "fullPreview", "previewBar"]) byId(id).hidden = !editor;
     byId("newVariant").hidden = this.screen === "empty" || this.screen === "loading";
+    // Theme and size sit in the preview toolbar while there is a preview, else in the app bar.
+    const controls = byId(editor ? "previewControls" : "headActions");
+    for (const nav of [byId("light").parentElement!, byId("desktop").parentElement!]) if (nav.parentElement !== controls) controls.append(nav);
     if (editor) this.renderEditor();
     else this.clearEditor();
     // An offer is settled once its result is on show, however the user got there.
     const shown = this.shownNode();
     if (shown && this.change?.view === viewOf(shown) && shown.version >= this.change.version) this.change = null;
-    const viewChange = byId("viewChange");
-    viewChange.hidden = !this.change;
-    viewChange.textContent = this.change ? `View change: ${this.change.label}` : "";
+    if (this.newer && (!shown || viewOf(shown) !== this.newer.view || shown.version >= this.newer.version || this.inspected === null)) this.newer = null;
+    this.renderOffer();
     if (this.screen === "board") this.renderBoard();
     else this.clearBoard();
-    byId("variantTitle").textContent = editor ? this.titleOf(this.activeVariant()) : this.screen === "board" ? "Variants" : "";
+    this.renderChatHead();
+    this.renderNotice(shown);
+    this.renderConsoleStatus();
+  }
+
+  /** "View v7 · pending": the newest result the user is not looking at. */
+  private renderOffer(): void {
+    const viewChange = byId("viewChange");
+    viewChange.hidden = !this.change;
+    if (!this.change) return void viewChange.replaceChildren();
+    const node = this.nodeOf(this.change.view, this.change.version);
+    const check = node && versionInfo(node).check;
+    viewChange.replaceChildren(`View change: ${this.change.label}`);
+    if (check?.status === "pending") viewChange.append(create("span", "ws-tone", " · pending"));
+  }
+
+  /** The variant switcher, the head of the chat column and the phone tab label. */
+  private renderChatHead(): void {
+    const usable = this.usableVariants();
+    const tabs = byId("variantTabs");
+    tabs.replaceChildren(
+      ...usable.map((variant) => {
+        const tab = create("button");
+        tab.type = "button";
+        tab.dataset.variant = variant.key;
+        const latest = variant.views[0] && latestUsable(variant.views[0], this.pending);
+        tab.append(this.titleOf(variant));
+        if (latest && latest.version > 1) tab.append(" ", create("span", "ws-ver", `v${latest.version}`));
+        if (this.screen === "editor" && variant.key === this.variantKey) tab.setAttribute("aria-current", "true");
+        tab.addEventListener("click", () => this.openVariant(variant.key));
+        return tab;
+      }),
+    );
+    const all = byId("boardButton");
+    setText(all, `All ${this.variants.length} ${this.screen === "board" ? "\u25b4" : "\u25be"}`);
+    all.setAttribute("aria-expanded", String(this.screen === "board"));
+    all.hidden = !this.variants.length;
+
+    const editor = this.screen === "editor";
+    const variant = editor ? this.activeVariant() : undefined;
+    const latest = variant?.views[0] && latestUsable(variant.views[0], this.pending);
+    const project = document.getElementById("project")?.textContent ?? "";
+    byId("variantTitle").textContent = editor ? this.titleOf(variant) : project;
+    const status = byId("variantStatus");
+    const statusText = editor ? textOf(latest?.meta.status) : "project";
+    status.textContent = this.screen === "empty" ? "no variants" : statusText;
+    status.hidden = !status.textContent;
+    byId("variantDone").hidden = !variant || !this.done.has(variant.key);
+    const direction = byId("variantDirection");
+    direction.textContent = editor
+      ? textOf(latest?.meta.direction)
+      : this.screen === "board"
+        ? "Messages here name no draft. Ask for a new direction or a question about all variants."
+        : this.screen === "empty"
+          ? "Ask for a first direction. The agent reads the code, writes a baseline of today's screen and drafts the variant next to it."
+          : "";
+    direction.hidden = !direction.textContent;
+    const shown = this.shownNode();
+    byId("tabVersion").textContent = shown ? `v${shown.version}` : "";
+  }
+
+  /** The 8b notice: the agent wrote a newer revision of the view the user inspects an older one of. */
+  private renderNotice(shown: VersionNode | undefined): void {
+    const notice = byId("newerNotice");
+    const node = this.newer && this.nodeOf(this.newer.view, this.newer.version);
+    notice.hidden = !node || !shown;
+    if (!node || !shown) return;
+    const info = versionInfo(node);
+    byId("newerTitle").textContent = `Claude Code wrote v${node.version}`;
+    byId("newerDetail").textContent = ["", info.change, checkLabel(info.check).toLowerCase()].filter((part, index) => index === 0 || part).join(" · ");
+    byId("newerView").textContent = `View v${node.version}`;
+    byId("newerStay").textContent = `Stay on v${shown.version}`;
+  }
+
+  /** The last revision's state, as the collapsed console shows it: writing, checks pending, checked. */
+  private renderConsoleStatus(): void {
+    const pill = byId("consoleStatus");
+    const view = this.screen === "editor" ? this.activeView() : undefined;
+    const writing = view?.revisions.find((node) => this.writing.has(node.key) || this.pending.has(node.key));
+    const latest = view && latestUsable(view, this.pending);
+    const check = latest ? checkPill(versionInfo(latest).check) : null;
+    const state = writing ? { tone: "pending", text: `v${writing.version} · Writing` } : latest && check ? { tone: check.tone, text: `v${latest.version} · ${check.text}` } : null;
+    pill.hidden = !state;
+    pill.textContent = state?.text ?? "";
+    if (state) pill.dataset.tone = state.tone;
+  }
+
+  private nodeOf(view: string, version: number): VersionNode | undefined {
+    for (const variant of this.variants) {
+      const node = variant.views.find((entry) => entry.key === view)?.revisions.find((entry) => entry.version === version);
+      if (node) return node;
+    }
+    return undefined;
+  }
+
+  private latestVersion(): number | undefined {
+    const view = this.activeView();
+    return view && latestUsable(view, this.pending)?.version;
   }
 
   private renderEditor(): void {
@@ -390,6 +630,7 @@ export class WorkspaceView {
       }),
     );
     tabs.hidden = variant.views.length < 2;
+    byId("variantTarget").textContent = variant.views.length < 2 ? viewName(variant, view) : "";
     byId("workspaceActivity").textContent = this.activityText(variant, view);
 
     const target = this.targetNode();
@@ -421,25 +662,41 @@ export class WorkspaceView {
     byId("backToLatest").hidden = this.inspected === null || target?.key === latest?.key;
     byId("restoreRevision").hidden = !shown || shown.key === latest?.key;
     byId("compareToggle").setAttribute("aria-pressed", String(this.comparing));
-    this.renderRevisions(view, shown);
     this.renderCompare(view, shown);
+    this.renderRevisions(view, shown);
   }
 
   private renderRevisions(view: ViewEntry, shown: VersionNode | undefined): void {
     const latest = latestUsable(view, this.pending);
+    const comparedHere = this.comparing && typeof this.compareVersion === "number" ? this.compareVersion : null;
     byId("revisionList").replaceChildren(
       ...[...view.revisions].reverse().map((node) => {
         const item = create("li");
-        const writing = this.writing.has(node.key);
-        const pick = create("button", "ws-revision", `v${node.version}`);
+        const writing = this.writing.has(node.key) || this.pending.has(node.key);
+        const info = versionInfo(node);
+        const pick = create("button", "ws-revision");
         pick.type = "button";
         pick.dataset.version = String(node.version);
         pick.disabled = this.pending.has(node.key);
         if (node.key === shown?.key) pick.setAttribute("aria-current", "true");
+        if (writing) pick.dataset.state = "writing";
+        else if (info.check?.status === "pending") pick.dataset.state = "pending";
+        if (this.comparing && node.key === shown?.key) pick.append(create("span", "ab", "A"));
+        else if (node.version === comparedHere) pick.append(create("span", "ab ab-b", "B"));
+        else if (this.newer?.view === viewOf(node) && this.newer.version === node.version) pick.append(create("span", "ws-new-dot"));
+        pick.append(create("span", "ws-rev-num", `v${node.version}`));
+        const note = writing
+          ? "writing…"
+          : info.check?.status === "pending"
+            ? `${this.newer?.version === node.version ? "new · " : ""}pending`
+            : info.change || (node.key === latest?.key ? "latest" : "");
+        if (note) {
+          const span = create("span", "ws-note", note);
+          if (info.change && note === info.change) span.title = info.change;
+          pick.append(span);
+        }
         pick.addEventListener("click", () => this.inspect(node.key === latest?.key ? null : node.version));
         item.append(pick);
-        const note = writing ? "writing…" : node.key === latest?.key ? "latest" : node.version === this.compareVersion && this.comparing ? "compared" : "";
-        if (note) item.append(create("span", "ws-note", note));
         return item;
       }),
     );
@@ -447,29 +704,66 @@ export class WorkspaceView {
 
   private renderCompare(view: ViewEntry, shown: VersionNode | undefined): void {
     const pane = byId("comparePane");
+    const bar = byId("compareBar");
     const others = view.revisions.filter((node) => node.key !== shown?.key && !this.pending.has(node.key));
-    if (!this.comparing || !shown || !others.length) {
+    // Other variants' latest revisions can be B too: a whole direction against this one.
+    const elsewhere = this.variants
+      .filter((variant) => variant.key !== this.variantKey)
+      .flatMap((variant) => variant.views.map((entry) => ({ variant, node: latestUsable(entry, this.pending) })))
+      .filter((entry): entry is { variant: VariantEntry; node: VersionNode } => !!entry.node);
+    const off = !this.comparing || !shown || (!others.length && !elsewhere.length);
+    this.editor.dataset.comparing = String(!off);
+    byId("primaryCap").hidden = off;
+    if (off) {
       pane.hidden = true;
-      byId<HTMLButtonElement>("compareToggle").disabled = !shown || !others.length;
+      bar.hidden = true;
+      byId<HTMLButtonElement>("compareToggle").disabled = !shown || (!others.length && !elsewhere.length);
       if (this.compareFrame) this.drop(this.compareFrame);
       this.compareFrame = null;
       return;
     }
     byId<HTMLButtonElement>("compareToggle").disabled = false;
     pane.hidden = false;
+    bar.hidden = false;
     // An older revision is compared with the latest; the latest with the one before it.
     const latest = latestUsable(view, this.pending);
-    const fallback = latest && shown.key !== latest.key ? latest : ([...others].reverse().find((node) => node.version < shown.version) ?? others[0]!);
-    const against = others.find((node) => node.version === this.compareVersion) ?? fallback;
-    this.compareVersion = against.version;
+    const fallback = others.length
+      ? latest && shown.key !== latest.key ? latest : ([...others].reverse().find((node) => node.version < shown.version) ?? others[0]!)
+      : elsewhere[0]!.node;
+    const against = (typeof this.compareVersion === "string"
+      ? elsewhere.find((entry) => entry.node.key === this.compareVersion)?.node
+      : others.find((node) => node.version === this.compareVersion)) ?? fallback;
+    const sameView = viewOf(against) === viewOf(shown);
+    this.compareVersion = sameView ? against.version : against.key;
+    const variant = this.activeVariant();
+    const name = (node: VersionNode, owner = variant) => `${owner ? this.titleOf(owner) : titleOf(node)} · v${node.version}`;
+    byId<HTMLSelectElement>("compareA").replaceChildren(
+      ...view.revisions.filter((node) => !this.pending.has(node.key)).reverse().map((node) => {
+        const option = create("option", "", `${name(node)}${node.key === latest?.key ? " latest" : ""}`);
+        option.value = String(node.version);
+        option.selected = node.key === shown.key;
+        return option;
+      }),
+    );
     this.compareSelect.replaceChildren(
-      ...others.map((node) => {
-        const option = create("option", "", `v${node.version}`);
+      ...[...others].reverse().map((node) => {
+        const option = create("option", "", name(node));
         option.value = String(node.version);
         option.selected = node === against;
         return option;
       }),
+      ...elsewhere.map(({ variant: owner, node }) => {
+        const option = create("option", "", `${name(node, owner)}${owner.views.length > 1 ? ` (${node.target})` : ""}`);
+        option.value = node.key;
+        option.selected = node === against;
+        return option;
+      }),
     );
+    byId<HTMLButtonElement>("compareSwap").disabled = !sameView;
+    const owner = sameView ? variant : this.variants.find((entry) => entry.views.some((item) => item.key === viewOf(against)));
+    caption(byId("primaryCap"), "A", name(shown), shown.key === latest?.key ? "latest" : "", versionInfo(shown).change);
+    const relation = sameView && shown.parentKey === against.key ? "parent of A" : sameView && against.parentKey === shown.key ? "child of A" : sameView && against.key === latest?.key ? "latest" : "";
+    caption(byId("compareCap"), "B", name(against, owner), relation, versionInfo(against).change);
     if (!this.compareFrame || signature(this.frameNodes.get(this.compareFrame)) !== signature(against)) {
       if (this.compareFrame) this.drop(this.compareFrame);
       this.compareFrame = this.place(this.compareBox, against);
@@ -577,7 +871,14 @@ export class WorkspaceView {
 
   private renderBoard(): void {
     const list = byId("boardList");
-    const items = this.variants.map((variant) => this.card(variant).item);
+    const doneCount = this.variants.filter((variant) => this.done.has(variant.key)).length;
+    const targets = [...new Set(this.variants.flatMap((variant) => variant.views.map((view) => view.target)))];
+    setText(byId("boardSummary"), [targets.join(", "), `${this.variants.length} ${this.variants.length === 1 ? "variant" : "variants"}`, doneCount ? `${doneCount} done` : ""].filter(Boolean).join(" · "));
+    const back = byId("boardBack");
+    const current = this.activeVariant();
+    back.hidden = !current;
+    setText(back, current ? `Back to ${this.titleOf(current)}` : "");
+    const items: HTMLLIElement[] = this.variants.map((variant) => this.card(variant).item);
     for (const [key, card] of this.cards) {
       if (this.variants.some((variant) => variant.key === key)) continue;
       const frame = this.thumbs.get(key);
@@ -586,11 +887,25 @@ export class WorkspaceView {
       card.item.remove();
       this.cards.delete(key);
     }
+    items.push(this.newCard());
     // Moves only cards out of place; a moved card's preview reloads, an unmoved one does not.
     items.forEach((item, index) => {
       if (list.children[index] !== item) list.insertBefore(item, list.children[index] ?? null);
     });
     while (list.children.length > items.length) list.lastElementChild!.remove();
+  }
+
+  private newVariantCard: HTMLLIElement | null = null;
+
+  /** The dashed "New variant" card at the end of the overview. */
+  private newCard(): HTMLLIElement {
+    if (this.newVariantCard) return this.newVariantCard;
+    const item = create("li", "ws-card-new");
+    const start = create("button", "", "Start in chat");
+    start.type = "button";
+    start.addEventListener("click", () => this.handlers.onIntent({ kind: "new-variant", first: !this.variants.length }, ""));
+    item.append(create("h3", "", "New variant"), create("p", "", "Describe a direction in the chat. The agent drafts it from the baseline, or from the variant you fork."), start);
+    return (this.newVariantCard = item);
   }
 
   /** Updates a variant's card in place, so its preview and the focused control survive. */
@@ -599,27 +914,71 @@ export class WorkspaceView {
     if (!card) {
       const item = create("li", "ws-card");
       item.dataset.variant = variant.key;
+      const thumb = create("div", "ws-card-thumb");
+      const box = create("div", "ws-frame-box");
+      const latest = create("span", "chat-chip ws-card-latest");
+      thumb.append(box, latest);
+      const body = create("div", "ws-card-body");
       const head = create("div", "ws-card-head");
       const open = create("button", "ws-card-title");
       open.type = "button";
       open.addEventListener("click", () => this.openVariant(variant.key));
-      const toggle = create("button", "ws-card-done");
+      const status = create("span", "pill");
+      const now = create("span", "ws-card-now", "Open now");
+      head.append(open, status, now);
+      const direction = create("p", "ws-card-dir");
+      const change = create("p", "ws-card-change");
+      const check = create("p", "ws-card-check");
+      const meta = create("p", "ws-card-meta");
+      const actions = create("div", "ws-card-actions");
+      const openButton = create("button", "", "Open");
+      openButton.type = "button";
+      openButton.addEventListener("click", () => this.openVariant(variant.key));
+      const fork = create("button", "link", "Fork");
+      fork.type = "button";
+      fork.addEventListener("click", () => {
+        this.openVariant(variant.key);
+        if (this.shownNode()) this.handlers.onIntent({ kind: "fork" }, "");
+      });
+      const toggle = create("button", "link ws-card-done");
       toggle.type = "button";
       toggle.addEventListener("click", () => this.handlers.onDone(variant.key, !this.done.has(variant.key)));
-      head.append(open, create("span", "ws-card-meta"), toggle);
-      const box = create("div", "ws-frame-box");
-      item.append(head, box);
-      card = { item, open, meta: head.children[1] as HTMLElement, writing: create("span", "ws-badge", "Agent writing"), done: create("span", "ws-badge ws-done", "Done"), toggle, box };
+      actions.append(openButton, fork, toggle);
+      body.append(head, direction, change, check, meta, actions);
+      item.append(thumb, body);
+      card = { item, open, latest, status, now, direction, change, check, meta, writing: create("span", "ws-badge", "Agent writing"), done: create("span", "ws-badge ws-done", "\u2713 Done"), toggle, box };
       this.cards.set(variant.key, card);
     }
     const done = this.done.has(variant.key);
     card.item.dataset.done = String(done);
+    card.item.dataset.current = String(variant.key === this.variantKey);
+    card.now.hidden = variant.key !== this.variantKey;
     setText(card.open, this.titleOf(variant));
+    const first = variant.views[0];
+    const latest = first && latestUsable(first, this.pending);
+    setText(card.latest, latest ? `v${latest.version}${first && latest.version > 1 ? " latest" : ""}` : "");
+    card.latest.hidden = !latest;
+    setText(card.status, textOf(latest?.meta.status));
+    card.status.hidden = !card.status.textContent;
+    setText(card.direction, textOf(latest?.meta.direction));
+    card.direction.hidden = !card.direction.textContent;
+    const info = latest ? versionInfo(latest) : null;
+    card.change.replaceChildren(...(info?.change && latest ? [create("span", "ws-mono", `v${latest.version}`), ` ${info.change}`] : []));
+    card.change.hidden = !info?.change;
+    const pendingNode = first && [...first.revisions].reverse().find((node) => this.pending.has(node.key) || versionInfo(node).check?.status === "pending");
+    const pill = pendingNode ? { tone: "pending", text: `v${pendingNode.version} ${this.pending.has(pendingNode.key) ? "being written" : "checks pending"}` } : info?.check?.status === "failed" ? { tone: "failed", text: `v${latest!.version} check failed` } : null;
+    const tag = card.check.querySelector("span") ?? create("span", "pill");
+    if (pill) {
+      tag.textContent = pill.text;
+      tag.dataset.tone = pill.tone;
+      if (!tag.isConnected) card.check.append(tag);
+    }
+    card.check.hidden = !pill;
     const revisions = variant.views.reduce((sum, view) => sum + view.revisions.length, 0);
     setText(card.meta, `${variant.views.length} ${variant.views.length === 1 ? "view" : "views"} · ${revisions} ${revisions === 1 ? "revision" : "revisions"}`);
     const writing = variant.views.some((view) => view.revisions.some((node) => this.writing.has(node.key)));
     for (const [badge, on] of [[card.writing, writing], [card.done, done]] as const) {
-      if (on && !badge.isConnected) card.toggle.before(badge);
+      if (on && !badge.isConnected) card.now.before(badge);
       else if (!on) badge.remove();
     }
     if (card.done.isConnected && card.writing.isConnected) card.done.before(card.writing);
@@ -645,6 +1004,7 @@ export class WorkspaceView {
     this.thumbs.clear();
     for (const card of this.cards.values()) card.item.remove();
     this.cards.clear();
+    this.newVariantCard?.remove();
   }
 
   private place(box: HTMLElement, node: VersionNode): HTMLIFrameElement {
@@ -687,7 +1047,8 @@ export class WorkspaceView {
   private titleOf(variant: VariantEntry | undefined): string {
     if (!variant) return "";
     const first = variant.views[0]?.latest;
-    return variant.legacy && first ? titleOf(first) : variant.name;
+    // A declared title reads better than a slug; without one the variant name stands.
+    return textOf(first?.meta.title) || (variant.legacy && first ? titleOf(first) : variant.name);
   }
 }
 
@@ -711,4 +1072,29 @@ function latestUsable(view: ViewEntry, pending: ReadonlySet<string>): VersionNod
 /** Changes when the version shown or its file changes. */
 function signature(node: VersionNode | undefined): string {
   return node ? `${node.key}#${String(node.versionHashes[String(node.version)] ?? "")}` : "";
+}
+
+function textOf(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** The parent of a version as a card names it: `v5`, or `draft v2` from another draft. */
+function parentLabel(parentKey: string, view: ViewEntry): string {
+  const parent = view.revisions.find((node) => node.key === parentKey);
+  if (parent) return `v${parent.version}`;
+  const [, draft, version] = parentKey.split("/");
+  return draft && version ? `${draft} ${version}` : parentKey;
+}
+
+function checkPill(check: CheckResult | null): { tone: string; text: string } | null {
+  return check ? { tone: check.status, text: checkLabel(check) } : null;
+}
+
+/** A compare caption: the A or B badge, what it shows, how it relates, and what changed. */
+function caption(element: HTMLElement, side: "A" | "B", name: string, relation: string, change: string): void {
+  const line = create("p");
+  line.append(create("span", side === "A" ? "ab" : "ab ab-b", side), create("strong", "", name));
+  if (relation) line.append(create("span", "pill", relation));
+  element.replaceChildren(line);
+  if (change) element.append(create("span", "ws-cap-note", change));
 }

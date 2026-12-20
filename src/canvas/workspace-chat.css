@@ -1,13 +1,244 @@
-.workspace-chat-layout {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
+/* ---- workspace shell: chat column on the left, preview surface on the right */
+
+/* Component display rules must never win over the hidden attribute. */
+[hidden] {
+  display: none !important;
 }
 
+.workspace {
+  display: flex;
+  height: calc(100dvh - 48px);
+  min-height: 360px;
+  min-width: 0;
+  background: var(--bg);
+}
+
+.ws-tabs {
+  display: none;
+}
+
+.ws-chat {
+  flex: 0 0 420px;
+  width: 420px;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+
+.workspace[data-chat="collapsed"] .ws-chat {
+  display: none;
+}
+
+.workspace-surface {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- shared controls */
+
+.ws-spacer {
+  flex: 1;
+}
+
+.ws-sub {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: var(--sunk);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+.pill-ok, .pill[data-tone="passed"] {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.pill-warn, .pill[data-tone="pending"] {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.pill-bad, .pill[data-tone="failed"] {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.pill-acc {
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.link, button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+button.link:hover {
+  background: none;
+}
+
+.ws-icon, .ws-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+.ws-icon {
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+
+.ws-ghost {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  height: 32px;
+}
+
+.ws-ghost[aria-expanded="true"], .ws-ghost[aria-current="true"] {
+  background: var(--sunk);
+  color: var(--ink);
+}
+
+.ws-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.ws-btn:hover {
+  background: var(--sunk);
+}
+
+/* ---- chat column */
+
+.ws-switch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 48px;
+  flex: none;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ws-switch-tabs {
+  display: flex;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ws-switch-tabs button {
+  flex: none;
+  height: 32px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.ws-switch-tabs button:hover {
+  background: var(--sunk);
+}
+
+.ws-switch-tabs button[aria-current="true"] {
+  background: var(--sunk);
+  color: var(--ink);
+}
+
+.ws-switch-tabs .ws-ver, .ws-mono {
+  font-family: var(--mono);
+}
+
+.ws-head {
+  flex: none;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ws-head-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ws-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ws-head-row .link {
+  margin-right: 4px;
+}
+
+.ws-direction {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.ws-session {
+  margin-top: 8px;
+}
+
+/* The chat log and composer: in the column, in the history page's side panel, or in the dialog. */
 #inspector {
   position: absolute;
   inset: 12px 12px 12px auto;
-  transform: none;
   z-index: 2;
   width: min(24rem, calc(100% - 24px));
   max-height: calc(100% - 24px);
@@ -15,19 +246,33 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   padding: 14px;
   overflow: auto;
   overscroll-behavior: contain;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 12px;
-  box-shadow: var(--shadow);
+  box-shadow: var(--float);
   touch-action: auto;
+  transform: none;
   animation: workspace-chat-in 160ms ease-out;
 }
 
-.workspace-chat-layout > #inspector,
+.ws-chat > #inspector {
+  position: static;
+  flex: 1;
+  width: auto;
+  max-height: none;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+}
+
 .dialog-body > #inspector {
   position: static;
   flex: 0 1 24rem;
@@ -46,6 +291,10 @@
   align-items: center;
 }
 
+.ws-chat > #inspector .chat-head {
+  display: none;
+}
+
 #inspector .chat-head h2 {
   margin: 0;
   font-size: 14px;
@@ -58,48 +307,44 @@
   min-height: 32px;
 }
 
-#inspector .chat-status,
-#inspector .chat-activity,
-#inspector .chat-delivery {
+.chat-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-#inspector .chat-status,
-#inspector .chat-activity {
   color: var(--muted);
 }
 
-#inspector .chat-status {
-  grid-column: 1;
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-
-#inspector .chat-status::before {
+.chat-status::before {
   content: "";
-  flex: 0 0 7px;
-  height: 7px;
+  flex: 0 0 8px;
+  height: 8px;
   border-radius: 50%;
-  background: currentColor;
+  background: var(--muted);
 }
 
-#inspector .chat-status[data-state="on"]::before {
-  background: var(--accent);
+.chat-status[data-state="on"]::before {
+  background: var(--ok);
 }
 
 #inspector .chat-activity {
   margin: 0;
-  border-inline-start: 2px solid var(--accent);
+  font-size: 12px;
+  color: var(--muted);
+  border-inline-start: 2px solid var(--warn);
   padding: 6px 9px;
-  background: var(--soft);
+  background: var(--warn-soft);
+}
+
+.ws-chat > #inspector .chat-activity {
+  margin: 8px 16px 0;
 }
 
 #inspector .chat-activity:empty {
   position: absolute;
   width: 1px;
   height: 1px;
+  margin: 0;
   border: 0;
   padding: 0;
   overflow: hidden;
@@ -109,7 +354,7 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 8px;
+  gap: 16px;
   min-height: 0;
   margin: 0;
   padding: 2px;
@@ -118,26 +363,53 @@
   list-style: none;
 }
 
+.ws-chat > #inspector .chat-log {
+  padding: 16px;
+}
+
+/* An empty log still takes the column's height, so the composer sits at the bottom. */
+.ws-chat > #inspector .chat-log[hidden] {
+  display: block !important;
+  visibility: hidden;
+}
+
 #inspector .chat-message {
   flex: none;
-  max-width: 94%;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--soft);
+  max-width: 92%;
   color: var(--ink);
   animation: workspace-chat-in 160ms ease-out;
 }
 
 #inspector .chat-message.from-user {
   align-self: flex-end;
-  border-color: var(--accent);
+  max-width: 88%;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
   background: var(--panel);
 }
 
 #inspector .chat-message.from-agent {
   align-self: flex-start;
-  background: var(--soft);
+}
+
+#inspector .chat-message.from-agent .chat-text {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--sunk);
+}
+
+#inspector .chat-who {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+#inspector .chat-message[data-unread="true"] .chat-who::after {
+  content: " · new";
+  color: var(--warn);
 }
 
 #inspector .chat-text {
@@ -149,51 +421,154 @@
 #inspector .chat-delivery {
   display: block;
   margin-top: 4px;
+  font-size: 12px;
   color: var(--muted);
-}
-
-#inspector .chat-message[data-delivery="failed"] {
-  border-style: dashed;
-  border-color: var(--muted);
-  background: var(--panel);
-}
-
-#inspector .chat-retry {
-  margin-top: 6px;
-  font-size: 12px;
-}
-
-#inspector .chat-context {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  margin-top: auto;
-}
-
-#inspector .chat-chip,
-#inspector :where(#selection):not([hidden]) {
-  display: inline-block;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-  padding: 3px 8px;
-  border-radius: 10px;
-  background: var(--soft);
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: normal;
+  text-align: right;
   overflow-wrap: anywhere;
 }
 
-#inspector .chat-message .chat-chip {
-  margin-bottom: 4px;
+#inspector .chat-message[data-delivery="failed"] {
+  border-color: color-mix(in srgb, var(--bad) 45%, transparent);
+}
+
+#inspector .chat-message[data-delivery="failed"] .chat-delivery {
+  color: var(--bad);
+  font-weight: 500;
+}
+
+#inspector .chat-retry {
+  display: block;
+  margin: 6px 0 0 auto;
+  font-size: 12px;
+}
+
+/* A publish notice or check result tied to a version: a revision card. */
+#inspector .chat-revision {
+  align-self: stretch;
+  max-width: none;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+#inspector .chat-revision[data-newer="true"] {
+  border-color: var(--warn);
+}
+
+.rev-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rev-num {
+  font: 500 13px var(--mono);
+}
+
+.rev-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.rev-check {
+  margin-left: auto;
+}
+
+.rev-change {
+  margin: 4px 0 0;
+}
+
+.rev-detail {
+  margin: 4px 0 0;
+  font: 12px var(--mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.rev-newer {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--warn);
+}
+
+.rev-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+/* ---- composer: in the column, or moved into the floating console */
+
+#inspector .chat-context, .ws-console .chat-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ws-chat > #inspector .chat-context {
+  padding: 12px 12px 8px;
+  border-top: 1px solid var(--line);
+}
+
+.chat-chip, #selection:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font: 12px var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#selection:not([hidden]) {
+  display: inline-block;
+  line-height: 22px;
+  border-color: var(--accent);
+  background: var(--soft);
+  border-right: 0;
+  border-radius: 8px 0 0 8px;
+}
+
+.chip-x {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-left: 0;
+  border-radius: 0 8px 8px 0;
+  background: var(--soft);
+  color: var(--muted);
+}
+
+.chat-message .chat-chip {
+  margin: 0 4px 4px 0;
+}
+
+.intent {
+  margin-left: auto;
+}
+
+.intent select {
+  height: 24px;
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 400;
 }
 
 #inspector .chat-selectors {
   max-width: 100%;
+  font-size: 12px;
 }
 
 #inspector .chat-selectors[open] {
@@ -206,41 +581,50 @@
   padding: 4px 8px;
   overflow: auto;
   list-style: none;
-  background: var(--soft);
+  background: var(--sunk);
   overflow-wrap: anywhere;
 }
 
-#inspector .chat-compose {
+.chat-compose {
   display: flex;
   align-items: flex-end;
   gap: 8px;
 }
 
-#inspector textarea {
+.ws-chat > #inspector .chat-compose {
+  padding: 0 12px 12px;
+}
+
+#inspector textarea, .ws-console textarea {
   width: 100%;
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--bg);
   color: var(--ink);
-  padding: 9px 10px;
+  padding: 8px 12px;
 }
 
-#inspector #description {
+#description {
   flex: 1 1 auto;
-  min-height: 42px;
+  min-height: 40px;
   max-height: 160px;
   resize: none;
 }
 
-#inspector #send {
+#send {
   flex: none;
-  min-height: 42px;
+  min-height: 40px;
+}
+
+.ws-chat > #inspector .chat-copy {
+  padding: 0 12px 10px;
 }
 
 #inspector .chat-copy textarea {
   min-height: 96px;
   margin: 6px 0;
+  font: 12px/1.6 var(--mono);
   resize: vertical;
 }
 
@@ -253,42 +637,888 @@
   color: var(--muted);
 }
 
-#inspector [hidden],
-#inspector[hidden] {
+/* ---- preview surface */
+
+.ws-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  flex: none;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.ws-bar > button, .ws-bar > a {
+  flex: none;
+}
+
+.ws-bar > button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.ws-bar > button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+#selectElement {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ws-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 40%;
+}
+
+.ws-views a[aria-current="true"] {
+  background: var(--sunk);
+  color: var(--ink);
+}
+
+.ws-bar-slot {
+  display: inline-flex;
+  gap: 8px;
+  flex: none;
+}
+
+#viewChange .ws-tone {
+  color: var(--warn);
+}
+
+.ws-activity {
+  color: var(--warn);
+  font-size: 12px;
+}
+
+.ws-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--soft);
+  font-size: 13px;
+}
+
+.ws-banner-sel {
+  margin-left: auto;
+  font: 12px var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.ws-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  flex: none;
+  padding: 8px 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+  background: var(--warn-soft);
+}
+
+.ws-notice p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+}
+
+.ws-notice #newerDetail {
+  color: var(--muted);
+}
+
+.ws-error {
+  margin: 0;
+  padding: 6px 16px;
+  color: var(--bad);
+  background: var(--bad-soft);
+  border-bottom: 1px solid var(--line);
+}
+
+.ws-editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ws-stage-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ws-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  gap: 16px;
+  padding: 16px;
+}
+
+.workspace[data-chat="collapsed"] .ws-stage {
+  padding-bottom: 84px;
+}
+
+.ws-pane {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ws-pane .ws-frame-box {
+  flex: 1;
+  min-height: 0;
+}
+
+.ws-editor[data-comparing="true"] .ws-pane {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--panel);
+}
+
+.ws-editor[data-comparing="true"] .ws-pane .ws-frame-box {
+  border: 0;
+  border-radius: 0;
+}
+
+.ws-cap {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ws-cap p {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ws-cap .ws-cap-note {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ab {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ab-b {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.ws-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ws-pick select {
+  height: 32px;
+  color: var(--ink);
+  font-weight: 400;
+}
+
+.ws-frame-box {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.ws-frame-box iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 0;
+  transform-origin: 0 0;
+  background: #fff;
+}
+
+.ws-frame-box.ws-writing {
+  outline: 2px solid var(--warn);
+  outline-offset: 2px;
+  animation: ws-writing 1.6s ease-in-out infinite;
+}
+
+@keyframes ws-writing {
+  50% {
+    outline-color: transparent;
+  }
+}
+
+.workspace[data-selecting="true"] #primaryBox {
+  cursor: crosshair;
+}
+
+/* A rewritten preview loads unseen until it is ready. Not visibility:hidden: the draft
+   reports ready from requestAnimationFrame, which a hidden frame never runs. */
+.ws-frame-box iframe.staged {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* The selected element, drawn over the preview; it never takes the pointer. */
+.ws-sel {
+  position: absolute;
+  z-index: 1;
+  outline: 3px solid var(--accent);
+  outline-offset: -1px;
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.ws-sel span {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  max-width: calc(100% - 12px);
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 500 12px/1 var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- floating console, over the bottom of the preview while the chat is collapsed */
+
+.ws-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  padding: 0 16px 16px;
+  pointer-events: none;
+}
+
+.ws-dock > * {
+  pointer-events: auto;
+  max-width: 880px;
+  margin-inline: auto;
+}
+
+.ws-console {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--float);
+}
+
+.ws-console-slot {
+  display: contents;
+}
+
+.ws-console .chat-context {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  max-width: 45%;
+}
+
+.ws-console .intent {
   display: none;
 }
 
-#inspector :is(button, textarea, summary, .chat-delivery):focus-visible {
+.ws-console .chat-compose {
+  flex: 1 1 12rem;
+  min-width: 0;
+  align-items: center;
+}
+
+.ws-console #description {
+  min-height: 36px;
+  max-height: 120px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+}
+
+.ws-console #send {
+  min-height: 36px;
+  order: 2;
+}
+
+.ws-console #consoleStatus {
+  order: 1;
+}
+
+.ws-expand {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+}
+
+.ws-unread-dot {
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+
+.ws-peek {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 24px -16px;
+  padding: 12px 16px 28px;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+  background: color-mix(in srgb, var(--panel) 90%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.ws-peek p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.ws-peek-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ws-peek-meta strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+#peekOpen {
+  height: 28px;
+}
+
+/* ---- revision strip */
+
+.ws-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 56px;
+  flex: none;
+  padding: 0 16px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.ws-strip ol {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.ws-strip li {
+  flex: none;
+}
+
+.ws-strip > button {
+  flex: none;
+}
+
+.ws-revision {
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.ws-revision:hover {
+  background: var(--sunk);
+}
+
+.ws-revision[aria-current="true"] {
+  background: var(--soft);
+}
+
+.ws-revision[data-state="pending"], .ws-revision[data-state="writing"] {
+  border: 1px dashed var(--warn);
+}
+
+.ws-rev-num {
+  font: 500 13px var(--mono);
+}
+
+.ws-note {
+  margin-left: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  max-width: 22ch;
+  display: inline-block;
+  vertical-align: bottom;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-revision[aria-current="true"] .ws-note {
+  color: var(--ink);
+}
+
+.ws-revision[data-state="pending"] .ws-note,
+.ws-revision[data-state="writing"] .ws-note {
+  color: var(--warn);
+}
+
+.ws-revision .ab {
+  margin-right: 4px;
+}
+
+.ws-new-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+/* ---- variants overview */
+
+.ws-board {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ws-board-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+}
+
+.ws-board-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.ws-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.ws-card[data-current="true"] {
+  border: 2px solid var(--accent);
+}
+
+.ws-card-thumb {
+  position: relative;
+}
+
+.ws-card .ws-frame-box {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+
+.ws-card-latest {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 1;
+}
+
+.ws-card-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+}
+
+.ws-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ws-card-title {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.ws-card-title:hover {
+  background: none;
+  text-decoration: underline;
+}
+
+.ws-card-now {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent);
+}
+
+.ws-card-dir {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.ws-card-change {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
+.ws-card-check {
+  margin: 4px 0 0;
+}
+
+.ws-card-meta {
+  margin: 4px 0 0;
+  font: 12px var(--mono);
+  color: var(--muted);
+}
+
+.ws-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: auto;
+  padding-top: 12px;
+}
+
+.ws-badge {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 0 8px;
+  line-height: 22px;
+  border-radius: 8px;
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.ws-badge.ws-done {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.ws-card-new {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  min-height: 180px;
+  padding: 16px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+}
+
+.ws-card-new h3, .ws-card-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ws-card-new p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ws-card-new button {
+  align-self: flex-start;
+}
+
+/* ---- empty project */
+
+.ws-empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+  background-image: radial-gradient(circle, var(--grid) 1px, transparent 1.2px);
+  background-size: 20px 20px;
+}
+
+.ws-empty-card {
+  max-width: 360px;
+  padding: 32px 24px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  text-align: center;
+}
+
+.ws-empty-card h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.ws-empty-card p {
+  margin: 4px 0 16px;
+  color: var(--muted);
+}
+
+/* ---- history page: same chrome as the workspace */
+
+.controls {
+  top: 12px;
+  right: 12px;
+  bottom: auto;
+  left: auto;
+  box-shadow: none;
+}
+
+.controls button {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+}
+
+.controls span {
+  font-family: var(--mono);
+}
+
+.node {
+  border-radius: 12px;
+}
+
+.node.selected {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 @keyframes workspace-chat-in {
   from { opacity: 0; }
 }
 
-@media (max-width: 750px) {
-  .workspace-chat-layout {
+/* ---- narrow screens: Chat and Preview tabs, the console docked on the Preview tab */
+
+@media (max-width: 1023px) {
+  header .project, header .head-actions {
+    display: none;
+  }
+
+  .workspace {
     flex-direction: column;
+    height: calc(100dvh - 48px);
   }
 
-  .workspace-chat-layout:has(> #inspector:not([hidden])) {
-    height: calc(100dvh - 64px);
-    min-height: 0;
+  .ws-tabs {
+    display: flex;
+    gap: 4px;
+    flex: none;
+    padding: 8px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
   }
 
-  .workspace-chat-layout:has(> #inspector:not([hidden])) > .workspace-surface {
-    overflow: auto;
-    overscroll-behavior: contain;
+  .ws-tabs button {
+    flex: 1;
+    height: 44px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 14px;
   }
 
+  .ws-tabs button[aria-selected="true"] {
+    background: var(--sunk);
+    color: var(--ink);
+  }
+
+  #tabVersion:not(:empty)::before {
+    content: " · ";
+  }
+
+  .ws-count {
+    display: inline-grid;
+    place-items: center;
+    min-width: 20px;
+    height: 20px;
+    margin-left: 6px;
+    padding: 0 4px;
+    border-radius: 10px;
+    background: var(--warn-soft);
+    color: var(--warn);
+    font-size: 11px;
+  }
+
+  .ws-chat, .workspace[data-chat="collapsed"] .ws-chat {
+    display: flex;
+    flex: 1;
+    width: auto;
+    border-right: 0;
+  }
+
+  .workspace[data-tab="preview"] .ws-chat,
+  .workspace[data-tab="chat"] .workspace-surface {
+    display: none;
+  }
+
+  #chatToggle, #consoleExpand {
+    display: none;
+  }
+
+  .ws-bar {
+    height: auto;
+    min-height: 48px;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    white-space: normal;
+  }
+
+  .ws-name {
+    max-width: none;
+    flex: 1 1 100%;
+  }
+
+  #selectText {
+    display: none;
+  }
+
+  .ws-stage, .workspace[data-chat="collapsed"] .ws-stage {
+    flex-direction: column;
+    padding: 12px 12px 128px;
+  }
+
+  .ws-dock {
+    padding: 0 8px 8px;
+  }
+
+  .ws-console .chat-context {
+    max-width: 100%;
+    flex: 1 1 auto;
+  }
+
+  .ws-console .chat-compose {
+    flex: 1 1 100%;
+  }
+
+  .ws-strip {
+    height: auto;
+    min-height: 56px;
+    padding: 8px 12px;
+  }
+
+  .ws-strip ol {
+    flex: 1 1 100%;
+  }
+
+  .ws-strip {
+    flex-wrap: wrap;
+  }
+
+  .ws-note {
+    display: none;
+  }
+
+  .ws-strip [aria-current="true"] .ws-note {
+    display: inline-block;
+  }
+
+  #historyLink span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .ws-board-list {
+    grid-template-columns: 1fr;
+  }
+
+  .ws-peek {
+    margin: 0 8px -16px;
+  }
+}
+
+@media (max-width: 750px) {
   #inspector {
     inset: auto 8px 8px;
     width: auto;
     max-height: min(55%, 30rem);
   }
 
-  .workspace-chat-layout > #inspector,
   .dialog-body > #inspector {
     flex: 0 1 auto;
     width: 100%;
@@ -296,13 +1526,39 @@
     max-height: min(55%, 30rem);
     border-width: 1px 0 0;
   }
+
+  .ws-chat > #inspector {
+    max-height: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #inspector,
-  #inspector * {
-    animation: none;
-    transition: none;
+  .workspace *, #inspector, #inspector * {
+    transition: none !important;
+    animation: none !important;
     scroll-behavior: auto;
   }
+}
+
+#inspector .chat-revision .chat-text.rev-detail {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font: 12px var(--mono);
+  color: var(--muted);
+}
+
+.ws-console .chat-selectors {
+  display: none;
+}
+
+.ws-console #selection:not([hidden]) {
+  max-width: 16rem;
+}
+
+.ws-card-change {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }

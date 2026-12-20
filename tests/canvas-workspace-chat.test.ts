@@ -12,17 +12,17 @@ const server = Bun.serve({ port: 0, async fetch(request) {
   if (new URL(request.url).pathname === "/inspector.js") return new Response(inspectorScript, { headers: { "content-type": "text/javascript" } });
   const styles = await cssFile.exists() ? await cssFile.text() : "";
   return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>
-  * {box-sizing: border-box} body {margin: 0} header {height: 64px} .workspace-surface {flex: 1; min-width: 0; min-height: 0}
+  * {box-sizing: border-box} body {margin: 0} header {height: 48px} .workspace-surface {flex: 1; min-width: 0; min-height: 0}
   .workspace {height: calc(100dvh - 64px)} .preview {min-height: 0}
   @media (max-width: 750px) { .workspace {height: auto; min-height: calc(100dvh - 64px)} .preview {min-height: 92vh} }
   ${styles}</style><header></header>
-  <main class="workspace workspace-chat-layout"><div class="workspace-surface" id="surface"><div class="preview"></div></div><aside id="inspector" hidden>
+  <main class="workspace" data-tab="chat"><section class="ws-chat"><aside id="inspector" hidden>
     <div class="chat-head"><h2>Ask the agent</h2><span id="chatStatus" class="chat-status"></span><button id="closeInspector">Close</button></div>
     <ol id="chatLog" class="chat-log" hidden></ol>
     <div class="chat-context"><span id="chatDraft" class="chat-chip" hidden></span><span id="selection"></span></div>
     <div class="chat-compose"><textarea id="description"></textarea><button id="send">Send</button></div>
     <details id="copyBox" class="chat-copy"><summary>Copy as text instead</summary><textarea id="request" readonly></textarea><button id="copy">Copy request</button></details>
-  </aside></main><div id="status"></div>
+  </aside></section><div class="workspace-surface" id="surface"><div class="preview"></div></div></main><div id="status"></div>
   <script type="module">
     import { Inspector } from '/inspector.js';
     const byId = (id) => document.getElementById(id);
@@ -186,14 +186,15 @@ browserTest("only live write markers show activity, independently of message del
   expect(result).toEqual({ sending: "", sent: "", seen: "", otherView: "", writing: "Agent writing home/first · v2", ended: "", delivery: "seen" });
 }, 30_000);
 
-browserTest("the dock sits beside the workspace on desktop and stacks on mobile", async () => {
+// The chat is a column left of the preview on desktop; on a phone the Chat tab gives it the full width.
+browserTest("the chat column sits left of the preview on desktop and takes the Chat tab on a phone", async () => {
   await run("set", "viewport", "1280", "800");
   await open();
   const geometry = `(() => {
     const surface = byId('surface').getBoundingClientRect();
     const panel = byId('inspector').getBoundingClientRect();
-    return {right: panel.width > 0 && panel.left >= surface.right && panel.top === surface.top,
-      below: panel.width > 0 && panel.top >= surface.bottom && panel.left === surface.left,
+    return {left: panel.width > 0 && panel.right <= surface.left && panel.top === surface.top,
+      full: panel.width > 0 && panel.left === 0 && Math.abs(panel.width - document.documentElement.clientWidth) < 1,
       fits: panel.right <= document.documentElement.clientWidth && panel.bottom <= window.innerHeight,
       composerAtBottom: panel.bottom - byId('send').getBoundingClientRect().bottom < 80};
   })()`;
@@ -201,7 +202,7 @@ browserTest("the dock sits beside the workspace on desktop and stacks on mobile"
   await run("set", "viewport", "390", "844");
   const mobile = await evaluate(geometry);
   expect({ desktop, mobile }).toEqual({
-    desktop: { right: true, below: false, fits: true, composerAtBottom: true },
-    mobile: { right: false, below: true, fits: true, composerAtBottom: true },
+    desktop: { left: true, full: false, fits: true, composerAtBottom: true },
+    mobile: { left: false, full: true, fits: true, composerAtBottom: true },
   });
 }, 30_000);
