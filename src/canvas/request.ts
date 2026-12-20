@@ -15,6 +15,9 @@ const MAX_SELECTOR = 1000;
 const MAX_TEXT = 2000;
 const MAX_ITEMS = 20;
 const MAX_ITEM_TEXT = 500;
+/** How much selected text the request quotes: enough to recognise the element, not its whole content. */
+export const MAX_SELECTED_TEXT = 200;
+const MAX_SELECTED_ITEM_TEXT = 80;
 
 export const NO_SELECTION = "No element selected yet. Click an element, drag a box around several, or focus the preview and use arrow keys.";
 
@@ -48,12 +51,21 @@ export function describeSelection(selection: Selection | null): string {
 export function requestText(node: VersionNode | undefined, selection: Selection | null, change: string): string {
   if (!node) return "";
   const lines = [`Please update design draft ${node.target}/${node.id} (v${node.version}).`];
+  // The change goes first: a transport that cuts long text then drops selection context, not the request.
+  lines.push(`Requested change: ${change}`);
   if (selection && selection.items.length > 1) {
     lines.push("Selected elements:");
-    for (const item of selection.items) lines.push(`- ${item.selector}${item.text ? ` (${item.text})` : ""}`);
+    for (const item of selection.items) {
+      const text = quote(item.text, MAX_SELECTED_ITEM_TEXT);
+      lines.push(`- ${item.selector}${text ? ` (${text})` : ""}`);
+    }
   } else if (selection) {
-    lines.push(`Selected element: ${selection.selector}`, `Selected text: ${selection.text}`);
+    lines.push(`Selected element: ${selection.selector}`, `Selected text: ${quote(selection.text, MAX_SELECTED_TEXT)}`);
   }
-  lines.push(`Requested change: ${change}`);
   return lines.join("\n");
+}
+
+function quote(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
 }
