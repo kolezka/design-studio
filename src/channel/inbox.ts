@@ -1,11 +1,16 @@
 // The Monitor side of the channel: reads prompts typed on the canvas from this session's
 // channel server and prints each as one JSON line, which the Monitor tool turns into an
 // event in the session. This works without --dangerously-load-development-channels.
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type ChannelEntry, findChannel } from "./registry";
 import { isProjectContext, readChatMessage } from "../shared/chat";
 import { isRecord } from "../shared/guards";
 
 const RETRY_MS = 500;
+/** The Monitor tool cuts an event line at about 500 characters; a prompt line stays under this. */
+export const INBOX_LINE_BUDGET = 450;
 
 export interface InboxOptions {
   projectDir: string;
@@ -15,10 +20,12 @@ export interface InboxOptions {
   ancestors?: readonly number[];
   /** How long to look for a channel, at start and after it goes away. */
   waitMs?: number;
+  /** Where a prompt too long for one Monitor line is written in full. */
+  spillDir?: string;
 }
 
 /** Runs until the channel is gone for good. Resolves with the exit code. */
-export async function runInbox({ projectDir, write, registry, ancestors = [], waitMs = 15_000 }: InboxOptions): Promise<number> {
+export async function runInbox({ projectDir, write, registry, ancestors = [], waitMs = 15_000, spillDir = join(tmpdir(), "design-studio-inbox") }: InboxOptions): Promise<number> {
   const line = (value: object) => write(`${JSON.stringify(value)}\n`);
   let ready = false;
   for (;;) {
@@ -54,13 +61,32 @@ export async function runInbox({ projectDir, write, registry, ancestors = [], wa
             if (ready) continue;
             ready = true;
           }
-          line(out);
+          line(fitLine(out, spillDir));
         }
       }
     } catch {
       // The server went away; look for it again below.
     }
   }
+}
+
+/**
+ * A prompt whose line would be cut by the Monitor tool is written to a file, and the line
+ * carries its path and only the start of the text, marked `truncated`.
+ */
+function fitLine(out: Record<string, unknown>, spillDir: string): Record<string, unknown> {
+  if (out.type !== "prompt" || typeof out.text !== "string" || JSON.stringify(out).length <= INBOX_LINE_BUDGET) return out;
+  mkdirSync(spillDir, { recursive: true, mode: 0o700 });
+  chmodSync(spillDir, 0o700);
+  // message_id is checked by readChatMessage to be [A-Za-z0-9_-], so it is safe as a file name.
+  const file = join(spillDir, `${out.message_id}.txt`);
+  writeFileSync(file, out.text, { mode: 0o600 });
+  const short: Record<string, unknown> = { ...out, truncated: true, text_file: file, text: "" };
+  const room = INBOX_LINE_BUDGET - JSON.stringify(short).length;
+  let head = out.text.slice(0, Math.max(0, room));
+  // Escapes make the JSON longer than the text, so shorten until the line fits.
+  while (head && JSON.stringify({ ...short, text: head }).length > INBOX_LINE_BUDGET) head = head.slice(0, Math.floor(head.length * 0.9));
+  return { ...short, text: head };
 }
 
 function readFrame(frame: string): Record<string, unknown> | null {

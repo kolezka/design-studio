@@ -1,18 +1,18 @@
 // Canvas prompts without the development channels flag: a real `design-studio inbox`
 // process, as the Monitor tool runs it, reading from a real channel server.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildPrompt } from "../src/canvas/workspace/actions";
-import { runInbox } from "../src/channel/inbox";
+import { INBOX_LINE_BUDGET, runInbox } from "../src/channel/inbox";
 import { findChannel, register } from "../src/channel/registry";
 
 const CLI = join(import.meta.dir, "..", "bin", "design-studio");
 const scratch = mkdtempSync(join(tmpdir(), "design-studio-inbox-"));
 const project = join(scratch, "project");
 const registry = join(scratch, "channels");
-const env = { ...process.env, DESIGN_STUDIO_CHANNELS_DIR: registry, CLAUDE_PROJECT_DIR: project };
+const env = { ...process.env, DESIGN_STUDIO_CHANNELS_DIR: registry, CLAUDE_PROJECT_DIR: project, TMPDIR: scratch };
 
 type Proc = ReturnType<typeof Bun.spawn<"pipe", "pipe", "pipe">>;
 let channel: Proc;
@@ -114,6 +114,24 @@ test("with an inbox attached, a canvas prompt arrives as one JSON line and not a
     });
     await Bun.sleep(200);
     expect(channelEvents().length).toBe(before);
+  } finally {
+    await stop(inbox.proc);
+  }
+});
+
+// The Monitor tool cuts an event line at about 500 characters, so a long prompt printed
+// whole lost the user's request (2026-12-20: a selected chart card ate the whole line).
+test("a prompt too long for one Monitor line keeps the line short and leaves the full text in a file", async () => {
+  const inbox = startInbox();
+  try {
+    await waitFor(() => inbox.lines.find((line) => line.type === "ready"), "inbox ready");
+    const text = `Please update design draft home/hero (v1).\nSelected text: ${"Live 30 min 1 h 3 h ".repeat(100)}\nRequested change: a better chart`;
+    await prompt("inbox-long-0001", text);
+    const event = await waitFor(() => inbox.lines.find((line) => line.message_id === "inbox-long-0001"), "long prompt");
+    expect(JSON.stringify(event).length).toBeLessThanOrEqual(INBOX_LINE_BUDGET);
+    expect(event).toMatchObject({ type: "prompt", target: "home", draft: "hero", version: 1, truncated: true });
+    expect(readFileSync(event.text_file as string, "utf8")).toBe(text);
+    expect(text.startsWith(event.text as string)).toBe(true);
   } finally {
     await stop(inbox.proc);
   }
