@@ -157,6 +157,8 @@ export class CanvasApp {
       });
       this.shell.apply();
       byId<HTMLSelectElement>("intentPicker").addEventListener("change", (event) => this.pickIntent((event.target as HTMLSelectElement).value));
+      // The outline follows the preview when the column collapses or the window resizes.
+      new ResizeObserver(() => this.redrawSelection()).observe(byId("primaryBox"));
       // The clear button belongs to the chip, ahead of the selectors list the inspector added.
       byId("selection").after(byId("clearSelection"));
       onClick("clearSelection", () => {
@@ -328,6 +330,12 @@ export class CanvasApp {
     this.graph.setPreviewSize(size);
     this.fullPreview.setSize(size);
     this.showRequest();
+  }
+
+  private redrawSelection(): void {
+    if (this.history) return;
+    const selected = this.workspace.shownNode() ? this.selection : null;
+    this.drawSelection(selected, selected ? selectionLabel(selected) : "");
   }
 
   // ---- the request and the chat

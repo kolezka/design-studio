@@ -1029,9 +1029,14 @@ export class WorkspaceView {
     const contain = box.dataset.fit === "contain";
     const factor = contain ? Math.min(box.clientWidth / width, box.clientHeight / height) : box.clientWidth / width;
     if (!Number.isFinite(factor) || factor <= 0) return;
+    // A contained preview is centred in its box, as the draft shows it, not pinned to a corner.
+    const left = contain ? Math.max(0, (box.clientWidth - width * factor) / 2) : 0;
+    const top = contain ? Math.max(0, (box.clientHeight - height * factor) / 2) : 0;
     for (const frame of box.querySelectorAll("iframe")) {
       frame.style.width = `${width}px`;
       frame.style.height = `${height}px`;
+      frame.style.left = `${left}px`;
+      frame.style.top = `${top}px`;
       frame.style.transform = `scale(${factor})`;
     }
     if (!contain) box.style.height = `${height * factor}px`;

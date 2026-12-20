@@ -1562,3 +1562,48 @@ button.link:hover {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+/* In the console the textarea, the status and Send share one row: status, then Send, last. */
+.ws-console .chat-compose {
+  display: contents;
+}
+
+.ws-console #description {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.ws-console #consoleStatus {
+  padding-left: 8px;
+  box-shadow: -9px 0 0 -8px var(--line);
+}
+
+.ws-console #chatDraft::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.workspace:has(#chatStatus[data-state="on"]) .ws-console #chatDraft::before {
+  background: var(--ok);
+}
+
+@media (max-width: 1023px) {
+  .ws-console #description {
+    flex-basis: 100%;
+    order: 1;
+  }
+
+  .ws-console #consoleStatus {
+    margin-left: auto;
+    box-shadow: none;
+  }
+
+  .ws-console #send {
+    order: 2;
+  }
+}
