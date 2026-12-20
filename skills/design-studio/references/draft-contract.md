@@ -22,8 +22,12 @@
   "direction": "One screen: sources left, search right, settings behind a tab.",
   "status": "candidate",
   "versions": {
-    "v1": { "parent": { "draft": "current", "version": 1 } },
-    "v2": { "parent": { "draft": "two-column", "version": 1 } }
+    "v1": { "parent": { "draft": "current", "version": 1 }, "change": "Sources left, search right" },
+    "v2": {
+      "parent": { "draft": "two-column", "version": 1 },
+      "change": "Denser rows after feedback",
+      "check": { "status": "passed", "at": "2026-12-20T22:58:00Z", "summary": "1440x900 dark: no page errors" }
+    }
   },
   "tokens": "zinc neutrals, indigo accent, system fonts, 8px radius",
   "proposed": ["Token meter in the search header (the API returns tokens and maxTokens)"],
@@ -34,6 +38,10 @@
 - `status`: `baseline`, `candidate`, `selected` or `rejected`.
 - `proposed`: everything shown that the code does not have yet, one line each with what it would need. Empty list when there is nothing.
 - `tokens`: only while no design system exists.
+- `versions.vN.change`: optional. One line, at most about 100 characters, saying what this version changed against its parent. The canvas shows it on the revision strip, the variant cards and the revision cards in the chat. Write it with every new version.
+- `versions.vN.check`: optional. The result of the last check of this exact file: `{"status": "pending" | "passed" | "failed", "at": "<ISO 8601 time>", "summary": "<one line>"}`. `status` is required; `at` and `summary` are optional. Set `"pending"` when you publish a version whose check is still running, and replace it with `"passed"` or `"failed"` and a one-line summary (size, theme, what was seen) when the check finishes. Record a result only for the file you checked, and never `"passed"` for a page error, a missing or failed image, or a file that changed during the check.
+
+Both fields are additive: meta files without them stay valid, and other keys in a version entry are ignored. A version entry with only `change` or `check` and no `parent` still marks a root, so keep the `parent` you would write anyway.
 
 ## Cross-target variants
 

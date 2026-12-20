@@ -35,6 +35,13 @@ export interface PromptRequest {
   context: PromptContext;
 }
 
+/** The draft version an agent message is about, such as the file a publish notice names. */
+export interface RevisionRef {
+  target: string;
+  draft: string;
+  version: number;
+}
+
 export interface ChatMessage {
   id: string;
   from: "user" | "agent";
@@ -43,6 +50,8 @@ export interface ChatMessage {
   /** For an agent message: the user message it answers, when the agent named one. */
   replyTo?: string;
   context?: PromptContext;
+  /** For an agent message: the version it wrote or checked, when the agent named one. */
+  revision?: RevisionRef;
 }
 
 export interface ChatState {
@@ -66,6 +75,13 @@ export function readPromptContext(value: unknown): PromptContext | null {
   return { target: value.target, draft: value.draft, version: value.version as number };
 }
 
+/** All three of target, draft and version, each valid, or null. */
+export function readRevisionRef(value: unknown): RevisionRef | null {
+  if (!isRecord(value) || !isDraftName(value.target) || !isDraftName(value.draft)) return null;
+  if (!Number.isSafeInteger(value.version) || (value.version as number) < 1) return null;
+  return { target: value.target, draft: value.draft, version: value.version as number };
+}
+
 /** A prompt from the canvas page, or null when anything about it is off. */
 export function readPromptRequest(value: unknown): PromptRequest | null {
   if (!isRecord(value) || !isMessageId(value.id) || typeof value.text !== "string") return null;
@@ -83,6 +99,8 @@ export function readChatMessage(value: unknown): ChatMessage | null {
   if (isMessageId(value.replyTo)) message.replyTo = value.replyTo;
   const context = readPromptContext(value.context);
   if (context) message.context = context;
+  const revision = message.from === "agent" ? readRevisionRef(value.revision) : null;
+  if (revision) message.revision = revision;
   return message;
 }
 

@@ -140,6 +140,21 @@ test("the agent's reply reaches the canvas chat, tied to the message it answers"
   expect(state.messages[1]).toMatchObject({ from: "agent", text: "Making the heading bigger in v2.", replyTo: "message-0001" });
 });
 
+test("a publish notice names its revision, so the canvas can build a revision card from data", async () => {
+  const bad = await call("tools/call", { name: "canvas_reply", arguments: { text: "Wrote v2.", message_id: "message-0001", target: "home", draft: "hero" } });
+  expect(bad.result?.isError).toBe(true);
+  const reply = await call("tools/call", { name: "canvas_reply", arguments: { text: "Wrote .design/drafts/home/hero/v2.html, checks pending.", message_id: "message-0001", target: "home", draft: "hero", version: 2 } });
+  expect(reply.result?.isError).toBeUndefined();
+  const deadline = Date.now() + 5000;
+  let found: { revision?: unknown; replyTo?: string } | undefined;
+  while (Date.now() < deadline && !found) {
+    const state = await (await fetch(`${base}api/chat`, { headers: { "x-design-studio-token": token } })).json();
+    found = state.messages.find((m: { text: string }) => m.text.startsWith("Wrote .design/drafts/home/hero/v2.html"));
+    if (!found) await Bun.sleep(100);
+  }
+  expect(found).toMatchObject({ replyTo: "message-0001", revision: { target: "home", draft: "hero", version: 2 } });
+});
+
 test("a project prompt from the canvas page reaches the session with scope and no draft", async () => {
   const response = await post({ id: "project-0001", text: "Question about the project: which direction is strongest?", context: { scope: "project" } });
   expect(await response.json()).toEqual({ ok: true, transport: "channel" });
