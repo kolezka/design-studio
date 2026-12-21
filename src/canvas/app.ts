@@ -58,8 +58,6 @@ export class CanvasApp {
   /** Version and file the current selection was made in. */
   private selectionSource = "";
   private readonly unread = new UnreadReplies();
-  /** The chat history has loaded: replies after this point arrive live. */
-  private chatLoaded = false;
   private shell: WorkspaceShell | null = null;
 
   private readonly header: Header;
@@ -212,7 +210,6 @@ export class CanvasApp {
         this.unread.receive(message, false, true);
         this.inspector.receive(message);
       }
-      this.chatLoaded = true;
     });
   }
 
@@ -569,7 +566,9 @@ export class CanvasApp {
   private receiveChat(message: ChatMessage): void {
     // Anything arriving over the event stream came through the channel.
     this.inspector.setTransport("channel");
-    const unread = this.unread.receive(message, this.chatLoaded, !this.shell || this.shell.chatVisible);
+    // The stream carries only new messages, never the history, so each one is live even when
+    // it beats the history request; the history then finds it seen.
+    const unread = this.unread.receive(message, true, !this.shell || this.shell.chatVisible);
     this.inspector.receive(message);
     if (unread) {
       this.unreadIds.add(message.id);
