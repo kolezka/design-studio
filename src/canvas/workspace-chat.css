@@ -1398,7 +1398,8 @@ button.link:hover {
 /* ---- narrow screens: Chat and Preview tabs, the console docked on the Preview tab */
 
 @media (max-width: 1023px) {
-  header .project, header .head-actions {
+  /* The history graph has no preview toolbar, so its theme and size controls stay in the app bar. */
+  header .project, header:has(~ .workspace:not([hidden])) .head-actions {
     display: none;
   }
 
