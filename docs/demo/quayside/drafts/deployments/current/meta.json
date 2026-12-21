@@ -2,5 +2,16 @@
   "title": "Current deployments page",
   "direction": "Today's page rebuilt with sample data: a deploy form above one flat table, status as upper-case text.",
   "status": "baseline",
-  "proposed": []
+  "proposed": [],
+  "versions": {
+    "v1": {
+      "change": "Today's page rebuilt with sample data",
+      "check": {
+        "status": "passed",
+        "at": "2026-12-21T01:37:25Z",
+        "summary": "1440, light and dark: deploy form and table render",
+        "sha256": "608a721fe969011d0a1400702ec12dd51ab18ef4982910ce65948e66904199d2"
+      }
+    }
+  }
 }

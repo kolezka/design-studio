@@ -68,7 +68,13 @@ Code under `src/canvas/graph` and `src/canvas/layout.ts` takes plain data and re
 
 Use the [Quayside demo](demo/quayside), not a real project or chat. From the repository root, run `bin/design-studio canvas --dir docs/demo/quayside --port 0 --no-channel`. Capture the page viewport without the browser address bar.
 
-- **`docs/images/variants-board.png`:** open the printed local address, choose Light and Desktop, and click Variants. Use a 1210 × 405 viewport so the four cards fill the frame. Wait until all four thumbnails show the deployments screen.
-- **`docs/images/variant-editor.png`:** open Timeline from the board. Use a 1320 × 720 viewport and the canvas query parameters `theme=dark&w=1120&h=560`. Select v2, with Chat and Compare closed. Check that the failure reason is legible and both revisions are visible.
+With `--no-channel` the chat is empty. For the screenshots, answer `api/chat` in the browser with a short fictional exchange about Timeline: a user request on v1, an agent reply, and an agent reply with `"revision": {"target": "deployments", "draft": "timeline", "version": 2}`, all with `"transport": "channel"`. With agent-browser, use `agent-browser network route "**/api/chat" --body '<json>'`.
+
+- **`docs/images/variant-editor.png`:** 1440 × 900, `theme=dark`. Open Timeline v2 with the chat open and Compare closed. Check that the v2 card shows Checked and the failure reason in the preview is legible.
+- **`docs/images/variants-board.png`:** 1440 × 940, `theme=light`. Click **All**. Wait until all four thumbnails show the deployments screen.
+- **`docs/images/compare.png`:** 1440 × 900, `theme=dark`. Open Timeline v2 and click **Compare** (v2 against v1).
+- **`docs/images/floating-console.png`:** 1440 × 900, `theme=light`. Open Timeline v2 and collapse the chat into the floating console.
+
+The demo meta files record a `check` with the `sha256` of each draft. If you change a demo draft, rerun `bin/design-studio shot` for it in light and dark and update its `check`, or the canvas shows no result for it.
 
 Inspect the saved PNGs before updating the README. Stop the demo server with the `kill` command it prints.

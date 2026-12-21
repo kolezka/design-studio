@@ -3,5 +3,22 @@
   "direction": "The chosen timeline as a list on the left and the selected deploy's stages and log on the right.",
   "status": "candidate",
   "parent": "timeline",
-  "proposed": ["Stage list (build, migrate, canary, rollout) needs the runner to report stages; today it reports one status"]
+  "proposed": [
+    "Stage list (build, migrate, canary, rollout) needs the runner to report stages; today it reports one status"
+  ],
+  "versions": {
+    "v1": {
+      "parent": {
+        "draft": "timeline",
+        "version": 2
+      },
+      "change": "Timeline on the left, stages and log on the right",
+      "check": {
+        "status": "passed",
+        "at": "2026-12-21T01:37:25Z",
+        "summary": "1440, light and dark: stages and log render",
+        "sha256": "8085b2e129f475ae685dd44feca89e534c6bcfc3f1b840066a0bca42bd3b432c"
+      }
+    }
+  }
 }

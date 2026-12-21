@@ -4,6 +4,36 @@
   "status": "selected",
   "parent": "current",
   "tokens": "slate neutrals, violet-600 accent (dark: violet-500), system sans, 12px radius",
-  "proposed": ["Queue reason (\"waiting for search-indexer\") needs the scheduler to expose blocking deploys"],
-  "notes": "v2: denser rows after feedback, failures and running deploys grouped on top"
+  "proposed": [
+    "Queue reason (\"waiting for search-indexer\") needs the scheduler to expose blocking deploys"
+  ],
+  "notes": "v2: denser rows after feedback, failures and running deploys grouped on top",
+  "versions": {
+    "v1": {
+      "parent": {
+        "draft": "current",
+        "version": 1
+      },
+      "change": "Deploys as a timeline, one colour per status",
+      "check": {
+        "status": "passed",
+        "at": "2026-12-21T01:37:25Z",
+        "summary": "1440, light and dark: timeline renders",
+        "sha256": "c51b3e4ea012c5fe9ff5f6852334b9d60b7594b980532bff780acba6dd7962d2"
+      }
+    },
+    "v2": {
+      "parent": {
+        "draft": "timeline",
+        "version": 1
+      },
+      "change": "Denser rows; failed and running deploys on top",
+      "check": {
+        "status": "passed",
+        "at": "2026-12-21T01:37:25Z",
+        "summary": "1440, light and dark: failure reason legible",
+        "sha256": "a318d9aff20e58b5da197920b5ad4a91b14cfb37c0ad0cb9817e449b96019ec2"
+      }
+    }
+  }
 }
