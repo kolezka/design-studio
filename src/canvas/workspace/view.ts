@@ -300,6 +300,8 @@ export class WorkspaceView {
   setSelecting(on: boolean): void {
     byId("selectElement").setAttribute("aria-pressed", String(on));
     byId("selectText").textContent = on ? "Selecting · Esc" : "Select element";
+    // The text is hidden on narrow screens; the name must not go with it.
+    byId("selectElement").setAttribute("aria-label", on ? "Selecting element, Escape stops" : "Select element");
     byId("selectBanner").hidden = !on;
     this.root.dataset.selecting = String(on);
   }

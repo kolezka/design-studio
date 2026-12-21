@@ -681,7 +681,7 @@ export class CanvasApp {
       if (frame === this.selectingIn) setSelectMode(frame, true);
       return;
     }
-    if (message.kind === "rect") return;
+    if (message.kind === "rect" || message.kind === "escape") return;
     if (message.fromContextMenu) {
       // A right-click picks the draft and the element in one go.
       this.edit(node);
@@ -717,6 +717,13 @@ export class CanvasApp {
       if (frame === this.selectingIn) setSelectMode(frame, true);
       return;
     }
+    if (message.kind === "escape") {
+      if (frame === this.selectingIn && frame === this.workspace.primaryFrame) {
+        this.stopSelecting();
+        this.workspace.setSelecting(false);
+      }
+      return;
+    }
     if (message.kind === "rect") {
       if (frame === this.workspace.primaryFrame && this.selection) {
         this.selection = message.rect ? { ...this.selection, rect: message.rect } : { selector: this.selection.selector, text: this.selection.text, items: this.selection.items };
@@ -735,7 +742,7 @@ export class CanvasApp {
     const frame = this.fullPreview.frame;
     if (source !== frame.contentWindow) return;
     const message = readDraftMessage(data, frame.dataset.nonce);
-    if (!message || message.kind === "rect") return;
+    if (!message || message.kind === "rect" || message.kind === "escape") return;
     if (message.kind === "ready") {
       frame.dataset.ready = frame.dataset.nonce;
       this.previews.applyTheme(frame);

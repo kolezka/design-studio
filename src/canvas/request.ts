@@ -13,7 +13,8 @@ export interface Selection extends SelectedItem {
 export type DraftMessage =
   | { kind: "ready" }
   | { kind: "selection"; fromContextMenu: boolean; selection: Selection }
-  | { kind: "rect"; rect: Rect | null };
+  | { kind: "rect"; rect: Rect | null }
+  | { kind: "escape" };
 
 // A draft can post anything. These bounds keep a hostile one from flooding the request.
 const MAX_SELECTOR = 1000;
@@ -31,6 +32,7 @@ export function readDraftMessage(data: unknown, nonce: string | undefined): Draf
   if (!nonce || !isRecord(data) || data.nonce !== nonce) return null;
   if (data.type === MESSAGE.ready) return { kind: "ready" };
   if (data.type === MESSAGE.selectionRect) return { kind: "rect", rect: readRect(data.rect) };
+  if (data.type === MESSAGE.escape) return { kind: "escape" };
   if (data.type !== MESSAGE.selection || !isItem(data, MAX_TEXT)) return null;
   const items = Array.isArray(data.items) && data.items.length <= MAX_ITEMS ? data.items : [];
   const selection: Selection = {

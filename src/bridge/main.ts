@@ -4,7 +4,7 @@
 //
 // The server bundles this file and inserts it at the top of the draft.
 import { isRecord } from "../shared/guards";
-import { MESSAGE, NONCE_PARAM, type ReadyMessage, type Rect, type SelectedItem, type SelectionMessage, type SelectionRectMessage } from "../shared/protocol";
+import { type EscapeMessage, MESSAGE, NONCE_PARAM, type ReadyMessage, type Rect, type SelectedItem, type SelectionMessage, type SelectionRectMessage } from "../shared/protocol";
 import { BoxDrag, elementsInside } from "./box-drag";
 import { Highlighter } from "./highlighter";
 import { selectorFor } from "./selector";
@@ -24,7 +24,7 @@ let rectFrame = 0;
 let focusCameFromKeyboard = true;
 
 // A sandboxed draft cannot name its parent's origin, and the canvas checks the nonce.
-function post(message: ReadyMessage | SelectionMessage | SelectionRectMessage, transfer: Transferable[] = []): void {
+function post(message: ReadyMessage | SelectionMessage | SelectionRectMessage | EscapeMessage, transfer: Transferable[] = []): void {
   window.parent.postMessage(message, "*", transfer);
 }
 
@@ -260,6 +260,8 @@ document.addEventListener(
     if (!selecting) return;
     if (event.key === "Escape") {
       highlighter.clear();
+      // The canvas's own Escape handler never sees a key pressed in here.
+      post({ type: MESSAGE.escape, nonce });
     } else if (event.key.startsWith("Arrow")) {
       silence(event);
       const next = neighbour(highlighter.current ?? startingPoint(event), event.key);

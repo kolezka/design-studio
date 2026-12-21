@@ -15,6 +15,8 @@ export const MESSAGE = {
   selection: "design-studio:selection",
   /** Draft to canvas: the picked elements moved, e.g. after a scroll. */
   selectionRect: "design-studio:selection-rect",
+  /** Draft to canvas: Escape was pressed in select mode, with the focus inside the draft. */
+  escape: "design-studio:escape",
 } as const;
 
 /** A box in the draft's viewport, in CSS pixels. */
@@ -53,6 +55,11 @@ export interface SelectAtMessage {
 export interface ThemeMessage {
   type: typeof MESSAGE.theme;
   theme: "light" | "dark";
+}
+
+export interface EscapeMessage {
+  type: typeof MESSAGE.escape;
+  nonce: string | null;
 }
 
 export interface ReadyMessage {
