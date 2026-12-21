@@ -94,6 +94,10 @@ async function shown(target: string, version: number) {
 async function click(selector: string) {
   await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
 }
+/** A real pointer click: unlike `click`, the driver refuses a hidden or covered control. */
+async function press(selector: string) {
+  await run("click", selector);
+}
 
 /** Picks "Edit this variant" in the intent picker, which cancels any other action. */
 async function cancelIntent() {
@@ -206,11 +210,11 @@ browserTest("a fork draft survives a live advance and Retry uses the captured re
   await click("#forkVariant");
   expect((await evaluate(composer)).description).toBe("");
 
-  // A new variant is a project prompt: current settings, no draft.
+  // A new variant is a project prompt: current settings, no draft. The editor offers it in the picker.
   await cancelIntent();
-  await click("#newVariant");
+  await run("select", "#intentPicker", "new-variant");
   await type("A calmer direction");
-  await click("#send");
+  await press("#send");
   await until(`window.promptCalls.length === 3`);
   const project = await evaluate(`promptCalls[2].request`);
   expect(project.context).toEqual({ scope: "project" });

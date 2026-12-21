@@ -54,6 +54,10 @@ function at(query: string) {
 async function click(selector: string) {
   await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
 }
+/** A real pointer click: unlike `click`, the driver refuses a hidden or covered control. */
+async function press(selector: string) {
+  await run("click", selector);
+}
 /** Picks "Edit this variant" in the intent picker, which cancels any other action. */
 async function cancelIntent() {
   await evaluate(`(() => { const p = document.querySelector('#intentPicker'); p.value = 'edit'; p.dispatchEvent(new Event('change')); })()`);
@@ -195,10 +199,10 @@ test.skipIf(!enabled)("revision history: inspect, compare and restore as the nex
   await cancelIntent();
   expect((await evaluate(STATE)).intent).toBe("");
 
-  // The chat toggle collapses and reopens the column without picking anything.
-  await click("#chatToggle");
+  // The chat toggle collapses the column; the console's expand button, the one on screen, reopens it.
+  await press("#chatToggle");
   expect((await evaluate(STATE)).chat).toBe(false);
-  await click("#chatToggle");
+  await press("#consoleExpand");
   expect((await evaluate(STATE)).chat).toBe(true);
 }, 60_000);
 
