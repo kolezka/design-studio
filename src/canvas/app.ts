@@ -701,6 +701,7 @@ export class CanvasApp {
       return;
     }
     port?.close();
+    if (this.fullPreview.isOpen) return this.receiveInFullPreview(source, data);
     const sender = this.workspace.previewBehind(source);
     if (!sender) return;
     const { frame } = sender;
@@ -722,6 +723,28 @@ export class CanvasApp {
     // Only the editor's preview takes part in the request; selecting does not open the chat.
     if (frame !== this.workspace.primaryFrame || (frame !== this.selectingIn && !message.fromContextMenu)) return;
     this.selection = message.selection;
+    this.showRequest();
+  }
+
+  /** The modal covers the workspace, so only its draft can be the one the user picks in. */
+  private receiveInFullPreview(source: MessageEventSource, data: unknown): void {
+    const frame = this.fullPreview.frame;
+    if (source !== frame.contentWindow) return;
+    const message = readDraftMessage(data, frame.dataset.nonce);
+    if (!message || message.kind === "rect") return;
+    if (message.kind === "ready") {
+      frame.dataset.ready = frame.dataset.nonce;
+      this.previews.applyTheme(frame);
+      if (frame === this.selectingIn) setSelectMode(frame, true);
+      return;
+    }
+    // The request is about the revision on show; a pick in another one cannot be attached to it.
+    if (this.fullPreview.key !== this.workspace.shownNode()?.key) return;
+    if (frame !== this.selectingIn && !message.fromContextMenu) return;
+    // Its box is in the modal's scrolled viewport, not the editor preview's: no outline there.
+    const { rect: _rect, ...selection } = message.selection;
+    this.selection = selection;
+    this.inspector.open();
     this.showRequest();
   }
 
