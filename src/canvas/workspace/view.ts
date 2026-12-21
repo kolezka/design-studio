@@ -368,8 +368,9 @@ export class WorkspaceView {
       const fork = create("button", "link", "Fork");
       fork.type = "button";
       fork.addEventListener("click", () => {
+        // Bound to this card's revision: the preview may still be loading it, or fail to.
         this.showRevision(ref.target, ref.draft, ref.version);
-        this.handlers.onIntent({ kind: "fork" }, "");
+        this.handlers.onIntent({ kind: "fork", from: node }, "");
       });
       actions.append(fork);
     }

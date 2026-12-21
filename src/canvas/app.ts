@@ -351,11 +351,13 @@ export class CanvasApp {
       this.inspector.show(this.nodeAt(this.editedKey), this.selection, null, false, this.header.currentPreview);
       return;
     }
-    // A new variant is about the project, whatever is open in the editor.
-    const node = this.intent?.kind === "new-variant" ? undefined : this.workspace.shownNode();
-    this.inspector.show(node, node ? this.selection : null, this.intent, advance, this.header.currentPreview);
-    this.renderIntentPicker(this.workspace.shownNode());
-    const selected = node ? this.selection : null;
+    // A new variant is about the project, whatever is open in the editor; a fork about its source.
+    const shown = this.workspace.shownNode();
+    const fork = this.intent?.kind === "fork" ? this.intent.from : undefined;
+    const node = this.intent?.kind === "new-variant" ? undefined : (fork ?? shown);
+    const selected = node && node === shown ? this.selection : null;
+    this.inspector.show(node, selected, this.intent, advance, this.header.currentPreview);
+    this.renderIntentPicker(shown);
     byId("clearSelection").hidden = !selected;
     const label = selected ? selectionLabel(selected) : "";
     this.workspace.setSelectedLabel(label);
@@ -366,9 +368,11 @@ export class CanvasApp {
   /** One select over the actions a message can ask for, in place of separate intent chips. */
   private renderIntentPicker(shown: VersionNode | undefined): void {
     const picker = byId<HTMLSelectElement>("intentPicker");
+    const forkFrom = (this.intent?.kind === "fork" ? this.intent.from : undefined) ?? shown;
     const options: [string, string][] = shown
-      ? [["edit", "Edit this variant"], ["new-variant", "New variant"], ["fork", `Fork from v${shown.version}`]]
+      ? [["edit", "Edit this variant"], ["new-variant", "New variant"]]
       : [["edit", "Question"], ["new-variant", this.workspace.hasVariants ? "New variant" : "First variant"]];
+    if (forkFrom) options.push(["fork", `Fork from v${forkFrom.version}`]);
     const latest = this.workspace.latestShownVersion();
     if (shown && latest !== undefined && shown.version !== latest) options.push(["restore", `Restore v${shown.version}`]);
     if (this.intent?.kind === "restore" && !options.some(([value]) => value === "restore")) options.push(["restore", `Restore v${this.intent.version}`]);
@@ -763,7 +767,8 @@ function keyOf(item: WritingDraft): string {
 
 function intentLabel(intent: Intent, node: VersionNode | undefined): string {
   if (intent?.kind === "new-variant") return intent.first ? "First variant" : "New variant";
-  if (intent?.kind === "fork") return node ? `Fork v${node.version} into a new variant` : "Fork";
+  const from = intent?.kind === "fork" ? (intent.from ?? node) : undefined;
+  if (intent?.kind === "fork") return from ? `Fork v${from.version} into a new variant` : "Fork";
   if (intent?.kind === "restore") return `Restore v${intent.version} as the next revision`;
   return "";
 }
