@@ -146,8 +146,8 @@ for (const mode of ["history", "editor"] as const) test.skipIf(!CHROME || !BROWS
     await browser("mouse", "up", "right");
     if (mode === "editor") {
       await waitFor(`document.querySelector("#selection").textContent.includes("Hero heading")`);
-      expect(await evaluate(`document.querySelector('#inspector').hidden`)).toBe(true);
-      await browser("click", "#chatToggle");
+      // The chat column is open by default in the workspace; the right-click left it so.
+      expect(await evaluate(`document.querySelector('#inspector').hidden`)).toBe(false);
     }
     await waitFor(`!document.querySelector("#inspector").hidden && document.querySelector("#selection").textContent.includes("Hero heading")`);
     expect(await evaluate(`document.querySelector("#chatDraft").textContent`)).toBe("home/hero · v1");

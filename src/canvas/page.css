@@ -141,7 +141,7 @@ header {
 .seg a {
   padding: 3px 8px;
   border-radius: 6px;
-  color: var(--muted);
+  color: var(--ink);
   text-decoration: none;
   font-size: 12px;
   line-height: 1.6;
