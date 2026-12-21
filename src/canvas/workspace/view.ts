@@ -309,16 +309,20 @@ export class WorkspaceView {
     byId("selectedLabel").textContent = text ? `Selected: ${text}` : "";
   }
 
-  /** Opens the view a revision card names, on that version; the latest is followed, not pinned. */
-  showRevision(target: string, draft: string, version: number): void {
+  /**
+   * Opens the view a revision card names, on that version; the latest is followed, not pinned.
+   * False when that version is not on the canvas (yet), and nothing was opened.
+   */
+  showRevision(target: string, draft: string, version: number): boolean {
     const viewKey = `${target}/${draft}`;
-    const variant = this.variants.find((entry) => entry.views.some((view) => view.key === viewKey));
-    if (!variant) return;
+    const variant = this.variants.find((entry) => entry.views.some((view) => view.key === viewKey && view.revisions.some((node) => node.version === version)));
+    if (!variant) return false;
     this.openVariant(variant.key, viewKey);
     const view = variant.views.find((entry) => entry.key === viewKey)!;
     const latest = latestUsable(view, this.pending);
     if (this.newer?.view === viewKey && this.newer.version <= version) this.newer = null;
     this.inspect(latest && latest.version === version ? null : version);
+    return true;
   }
 
   /** Starts comparing the open revision with another version of the same view. */

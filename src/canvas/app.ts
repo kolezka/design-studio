@@ -172,9 +172,11 @@ export class CanvasApp {
         if (latest) this.readReply(latest.id);
       });
       onClick("peekShow", () => {
-        const latest = this.unread.latest;
-        if (latest?.revision) this.workspace.showRevision(latest.revision.target, latest.revision.draft, latest.revision.version);
-        if (latest) this.readReply(latest.id);
+        const revision = this.unread.latest?.revision;
+        if (!revision) return;
+        // Read only once it is on show: a revision not in the draft list yet stays offered.
+        if (this.workspace.showRevision(revision.target, revision.draft, revision.version)) this.readReply(this.unread.latest!.id);
+        else announce(`v${revision.version} is not on the canvas yet`);
       });
       document.addEventListener("keydown", (event) => {
         if (event.key === "Escape" && this.selectingIn === this.workspace.primaryFrame && this.selectingIn && !byId<HTMLDialogElement>("dialog").open) {
