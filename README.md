@@ -1,38 +1,57 @@
 # Design Studio
 
-Choose a UI direction before you spend time building it. Design Studio is a Claude Code plugin that turns a screen in your repository into live HTML previews you can compare and revise in your browser. Your application code stays untouched until you ask Claude to implement a design.
+See a few UI directions before you build one. Design Studio is a Claude Code plugin that turns a screen in your repository into live HTML drafts. You compare them, talk to Claude about them in your browser, and keep the one that works. Your application code stays untouched until you ask Claude to implement a design.
 
-![Design Studio editing a deployments timeline in dark mode. The preview groups failed and running deployments under Needs attention; revisions v2 and v1 are available on the right.](docs/images/variant-editor.png)
+![Design Studio in dark mode. On the left, a chat with Claude: the request for denser rows with failures on top, and a v2 card marked Checked. On the right, the Timeline v2 preview of a deployments screen, with v2 and v1 in the revision strip below.](docs/images/variant-editor.png)
 
-## Try it on one screen
+## How it works
 
-You need Claude Code, [Bun](https://bun.sh) and a Chromium-based browser (Chrome, Chromium, Edge or Brave). Install the plugin:
+1. **Ask for directions.** Tell Claude what is wrong with a screen. It reads the screen and drafts the current version plus a few alternatives, using the same sample data in each.
+2. **Talk to the design.** Each draft opens next to a chat with Claude. Type what to change, or click **Select element** and point at the part you mean. Each answer becomes a new revision with a one-line note on what changed.
+3. **Trust what you see.** Claude renders every revision in a real browser and puts the result on its card. The **Checked** badge belongs to that exact file, so a rewritten draft never shows an old result.
+4. **Build the winner.** When a variant is right, mark it done and tell Claude which one to implement.
+
+## Install
+
+You need Claude Code, [Bun](https://bun.sh) and a Chromium-based browser (Chrome, Chromium, Edge or Brave).
 
 ```bash
 claude plugin marketplace add kolezka/design-studio
 claude plugin install design-studio@design-studio-local
 ```
 
-Start a **new Claude Code session** in your project. Pick a screen where the current layout makes a real task harder. For example:
+Start a new Claude Code session in your project and describe a screen that makes a real task harder:
 
-> Our deployments table makes failures hard to spot. Show me the current screen, a timeline with failures first, and a board grouped by service. Keep the same deployment data in all three. Don't change the app yet.
+> Our deployments table makes failures hard to spot. Show me the current screen, a timeline with failures first, and a board grouped by service. Don't change the app yet.
 
-Claude reads the screen, builds drafts with sample data, checks the previews and gives you a local canvas link. Open **Variants** to see how each layout answers the same question: *which deployment needs my attention?*
+Claude builds the drafts and gives you a local canvas link.
 
-![The Quayside variants board in light mode: the original table, a service board, a timeline and a timeline with a detail pane. The timeline has two revisions but occupies one card.](docs/images/variants-board.png)
+## Every direction side by side
 
-## Refine one idea without losing the others
+**All** shows every variant as a card: its latest revision, what it is trying, and what changed last. Open one to keep refining it, fork it to try another idea without losing the first, or start a new variant from the chat.
 
-- **Adjust what you're looking at.** Open the timeline and click **Chat**, or use **Select element** to point at a row. Try: *“Keep this layout. Put the failure reason next to the service name.”* The next revision appears in the same editor. Use **Compare** to see it beside the previous one.
-- **Try a different direction.** Click **Fork** and ask: *“What if selecting a failed deployment opened its logs on the right?”* You get a separate variant to compare without changing the timeline. Switch between desktop and phone previews to see whether that extra pane earns its space.
-- **Decide when to build.** **Mark done** finishes design work on a variant; it doesn't change your app. Next time, Studio opens unfinished work, or the board if everything is done. When you're ready, tell Claude which design to implement: *“Build Timeline v2 in our existing deployments screen.”*
+![The Variants overview in light mode: the current deployments page, a service board, a timeline and a timeline with a detail pane, each with its latest change note. The chat with Claude stays on the left.](docs/images/variants-board.png)
 
-Drafts are HTML files in `.design/` in your project. Commit them to share the design history with a teammate. Completion marks stay on the machine running the canvas. The plugin uses your existing Claude Code session; there is no separate design account. Drafts can run JavaScript and may load styles from a CDN, so open only drafts you trust.
+## Compare before you decide
 
-## Explore further
+**Compare** puts two revisions next to each other, from the same variant or from two different ones. Switch between desktop, tablet and phone widths, and light and dark, without asking Claude for another draft.
 
-- [Quayside demo drafts](docs/demo/quayside): the fictional deployments screen shown above. To explore it from a clone of this repository, run `bin/design-studio canvas --dir docs/demo/quayside` and open the printed URL.
-- [User guide](docs/guide.md): canvas chat, design files, screenshots, updates and troubleshooting.
+![Compare mode: Timeline v2 next to its parent v1, each labelled with its change note.](docs/images/compare.png)
+
+## Give the preview the whole screen
+
+Collapse the chat into a floating console when you want room to look. It keeps the draft you are talking about, its check result and the Send button, so you can still ask for changes.
+
+![The Timeline preview in light mode across the full width, with a floating console at the bottom showing Timeline v2 and a v2 Checked badge.](docs/images/floating-console.png)
+
+## Your files, your session
+
+Drafts are plain HTML in `.design/` in your project. Commit them to share the design history with your team. Design Studio runs in your existing Claude Code session: no separate account and no design service. Drafts can run JavaScript, so open only drafts you trust.
+
+## Learn more
+
+- [Quayside demo](docs/demo/quayside): the fictional deployments screen in these screenshots. From a clone, run `bin/design-studio canvas --dir docs/demo/quayside` and open the printed URL.
+- [User guide](docs/guide.md): the canvas, chat, design files, checks and troubleshooting.
 - [DeepSeek Harness](docs/deepseek-harness.md): use Design Studio outside Claude Code.
 - [Development](docs/development.md) and [testing notes](docs/testing.md): how the plugin works and how to contribute.
 

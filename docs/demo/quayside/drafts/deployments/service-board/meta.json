@@ -4,5 +4,22 @@
   "status": "candidate",
   "parent": "current",
   "tokens": "stone neutrals, emerald-700 accent (dark: emerald-600), system sans, 16px radius, sidebar shell",
-  "proposed": ["Per-environment version on each tile needs a services endpoint; today only the deploy list exists"]
+  "proposed": [
+    "Per-environment version on each tile needs a services endpoint; today only the deploy list exists"
+  ],
+  "versions": {
+    "v1": {
+      "parent": {
+        "draft": "current",
+        "version": 1
+      },
+      "change": "One tile per service, versions per environment",
+      "check": {
+        "status": "passed",
+        "at": "2026-12-21T01:37:25Z",
+        "summary": "1440, light and dark: all tiles render",
+        "sha256": "fb20d94d73dba5909b605aa3cc755ad3bc58432325699003313cd6fc9c95846e"
+      }
+    }
+  }
 }
