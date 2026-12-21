@@ -9,6 +9,28 @@ export interface LiveHandlers {
   /** The draft versions the agent is writing now. Called only when the list changes. */
   onActivity(writing: WritingDraft[]): void;
   onChat(message: ChatMessage): void;
+  /** The stream's state, for the indicator in the app bar. */
+  onLive?(state: LiveState): void;
+}
+
+export type LiveState = "connecting" | "on" | "reconnecting" | "error" | "off";
+
+const LIVE_TEXT: Record<LiveState, string> = {
+  connecting: "Connecting",
+  on: "Live updates",
+  reconnecting: "Reconnecting",
+  error: "Updates failed",
+  off: "Live updates off",
+};
+
+/** Shows the event stream's state in the app bar, in place of a floating toast. */
+export function showLive(state: LiveState): void {
+  const indicator = document.getElementById("liveState");
+  const text = document.getElementById("liveText");
+  if (!indicator || !text) return;
+  indicator.dataset.state = state;
+  text.textContent = LIVE_TEXT[state];
+  indicator.title = state === "on" ? "Live updates connected: new drafts appear as they are written" : LIVE_TEXT[state];
 }
 
 /** Follows the server's event stream: draft changes, the agent's writes and chat messages. */
@@ -32,10 +54,16 @@ export function followDrafts(root: string, handlers: LiveHandlers, chatKey: stri
         return;
       }
       handlers.onDrafts(snapshot.targets);
-      if (events.readyState === EventSource.OPEN) announce("Live updates connected");
+      if (events.readyState === EventSource.OPEN) {
+        announce("Live updates connected");
+        handlers.onLive?.("on");
+      }
     } catch (error) {
       console.error("Cannot refresh drafts:", error);
-      if (request === latestRequest) announce("Could not refresh drafts");
+      if (request === latestRequest) {
+        announce("Could not refresh drafts");
+        handlers.onLive?.("error");
+      }
     }
   };
 
@@ -54,7 +82,10 @@ export function followDrafts(root: string, handlers: LiveHandlers, chatKey: stri
   });
   events.onopen = refresh;
   events.onmessage = refresh;
-  events.onerror = () => announce("Live updates reconnecting");
+  events.onerror = () => {
+    announce("Live updates reconnecting");
+    handlers.onLive?.("reconnecting");
+  };
 }
 
 function parse(data: unknown): unknown {

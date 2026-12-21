@@ -54,6 +54,14 @@ function at(query: string) {
 async function click(selector: string) {
   await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
 }
+/** A real pointer click: unlike `click`, the driver refuses a hidden or covered control. */
+async function press(selector: string) {
+  await run("click", selector);
+}
+/** Picks "Edit this variant" in the intent picker, which cancels any other action. */
+async function cancelIntent() {
+  await evaluate(`(() => { const p = document.querySelector('#intentPicker'); p.value = 'edit'; p.dispatchEvent(new Event('change')); })()`);
+}
 
 function draft(target: string, id: string, meta: object, versions: number[]) {
   const dir = join(root, ".design", "drafts", target, id);
@@ -94,7 +102,7 @@ const STATE = `(() => ({
   label: document.querySelector('#primaryLabel')?.textContent,
   done: document.querySelector('#doneToggle')?.textContent,
   chat: !document.querySelector('#inspector')?.hidden,
-  intent: document.querySelector('#chatIntent')?.hidden ? '' : document.querySelector('#chatIntentText')?.textContent,
+  intent: document.querySelector('#intentPicker')?.value === 'edit' ? '' : document.querySelector('#intentPicker')?.selectedOptions[0]?.textContent,
   description: document.querySelector('#description')?.value,
   change: document.querySelector('#viewChange')?.hidden ? '' : document.querySelector('#viewChange')?.textContent,
   error: document.querySelector('#workspaceError')?.hidden ? '' : document.querySelector('#workspaceError')?.textContent,
@@ -127,7 +135,8 @@ const enabled = !!browser && !!chrome;
 test.skipIf(!enabled)("opens the newest unfinished variant; Done and Resume keep the screen and drive the next entry", async () => {
   await start(twoVariants, "?static=1");
   await until(`document.querySelector('#workspace')?.dataset.screen === 'editor' && !!document.querySelector('#primaryBox iframe')`, "editor");
-  expect(await evaluate(STATE)).toMatchObject({ screen: "editor", title: "beta", chat: false, error: "" });
+  // The chat column is open by default; collapsing it is the user's choice.
+  expect(await evaluate(STATE)).toMatchObject({ screen: "editor", title: "beta", chat: true, error: "" });
   expect(await evaluate(`!!document.querySelector('.layout')?.hidden`)).toBe(true);
   // The editor is on screen, not pushed below a hidden-but-rendered graph.
   expect(await evaluate(LAYOUT)).toEqual({ layout: 0, top: true, preview: true, compare: 0, restore: 0 });
@@ -163,7 +172,7 @@ test.skipIf(!enabled)("revision history: inspect, compare and restore as the nex
   await click(`.ws-card[data-variant="variant:alpha"] .ws-card-title`);
   await until(`document.querySelector('#primaryLabel')?.textContent.includes('v3 · latest')`, "alpha latest");
   expect(await evaluate(`[...document.querySelectorAll('#viewTabs a')].map(a => a.textContent)`)).toEqual(["home", "settings"]);
-  expect(await evaluate(`[...document.querySelectorAll('#revisionList .ws-revision')].map(b => b.textContent)`)).toEqual(["v3", "v2", "v1"]);
+  expect(await evaluate(`[...document.querySelectorAll('#revisionList .ws-revision .ws-rev-num')].map(b => b.textContent)`)).toEqual(["v3", "v2", "v1"]);
 
   await click(`#revisionList .ws-revision[data-version="1"]`);
   await until(`document.querySelector('#primaryLabel')?.textContent.endsWith('v1')`, "v1 shown");
@@ -177,33 +186,33 @@ test.skipIf(!enabled)("revision history: inspect, compare and restore as the nex
 
   await click("#restoreRevision");
   const restoring = await evaluate(STATE);
-  expect(restoring).toMatchObject({ chat: true, intent: "Restore v1 as the next revision", description: "Restore v1 as the next revision.", focus: "description" });
+  expect(restoring).toMatchObject({ chat: true, intent: "Restore v1", description: "Restore v1 as the next revision.", focus: "description" });
   expect(await evaluate(`document.querySelector('#request').value`)).toContain("content of v1");
   expect(await evaluate(`document.querySelector('#request').value`)).toStartWith("Canvas preview: 1440x900, light\nPlease restore design draft home/a:");
 
   // Moving to another revision drops a restore that named the old one.
   await click("#backToLatest");
-  await until(`document.querySelector('#chatIntent').hidden`, "restore intent cleared");
+  await until(`document.querySelector('#intentPicker').value === 'edit'`, "restore intent cleared");
 
   await click("#forkVariant");
-  expect((await evaluate(STATE)).intent).toBe("Fork v3 into a new variant");
-  await click("#cancelIntent");
+  expect((await evaluate(STATE)).intent).toBe("Fork from v3");
+  await cancelIntent();
   expect((await evaluate(STATE)).intent).toBe("");
 
-  // The chat toggle opens and closes the panel without picking anything.
-  await click("#chatToggle");
+  // The chat toggle collapses the column; the console's expand button, the one on screen, reopens it.
+  await press("#chatToggle");
   expect((await evaluate(STATE)).chat).toBe(false);
-  await click("#chatToggle");
+  await press("#consoleExpand");
   expect((await evaluate(STATE)).chat).toBe(true);
 }, 60_000);
 
-test.skipIf(!enabled)("a phone-width editor shows its preview and the opened chat on screen", async () => {
+test.skipIf(!enabled)("a phone-width editor shows its preview, and the Chat tab shows the chat on screen", async () => {
   await start(twoVariants, "?static=1");
   await run("set", "viewport", "390", "844");
   await until(`document.querySelector('#workspace')?.dataset.screen === 'editor' && !!document.querySelector('#primaryBox iframe')`, "editor");
   expect(await evaluate(LAYOUT)).toEqual({ layout: 0, top: true, preview: true, compare: 0, restore: 0 });
   expect(await evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
-  await click("#chatToggle");
+  await click("#tabChat");
   const chat = await evaluate(`(() => { const r = document.querySelector('#inspector').getBoundingClientRect(); return { width: r.width, height: r.height, left: r.left, right: r.right }; })()`);
   expect(chat.width).toBeGreaterThan(200);
   expect(chat.height).toBeGreaterThan(50);
@@ -227,7 +236,7 @@ test.skipIf(!enabled)("an empty project offers the first variant through the pro
 test.skipIf(!enabled)("live updates: a new revision replaces the preview in place; elsewhere it is offered, not jumped to", async () => {
   await start(twoVariants);
   await until(`document.querySelector('#variantTitle')?.textContent === 'beta' && !!document.querySelector('#primaryBox iframe')`, "beta");
-  await click("#chatToggle");
+  // The chat column is open by default.
   await evaluate(`document.querySelector('#description').focus()`);
 
   draft("home", "b", { variant: "beta", variantParent: "alpha", versions: { v1: {}, v2: { parent: { draft: "b", version: 1 } } } }, [1, 2]);
@@ -270,7 +279,7 @@ test.skipIf(!enabled)("a staged preview binds the chat only once it is on show, 
     writeFileSync(join(root, ".design", "drafts", "home", "s", "v2.html"), `<!doctype html><script>location.replace("about:blank")</script><h1>bad</h1>`);
   }, "?static=1");
   await until(`document.querySelector('#variantTitle')?.textContent === 'solo' && !!document.querySelector('#primaryBox iframe')`, "solo");
-  await click("#chatToggle");
+  // The chat column is open by default.
   await evaluate(`(() => { const d = document.querySelector('#description'); d.value = 'Tighter'; d.dispatchEvent(new Event('input')); })()`);
 
   await click(`#revisionList .ws-revision[data-version="1"]`);
@@ -349,7 +358,7 @@ test.skipIf(!enabled)("a different view that fails to load never leaves the old 
     writeFileSync(join(root, ".design", "drafts", "settings", "a", "v1.html"), `<!doctype html><script>location.replace("about:blank")</script><h1>bad</h1>`);
   }, "?static=1");
   await until(`document.querySelector('#variantTitle')?.textContent === 'alpha' && !!document.querySelector('#primaryBox iframe')`, "alpha");
-  await click("#chatToggle");
+  // The chat column is open by default.
   await until(`${REQUEST}.includes('home/a (v2)')`, "chat bound to home");
 
   await click(`#viewTabs a[data-view="settings/a"]`);
@@ -455,7 +464,7 @@ test.skipIf(!enabled)("a staged replacement waits while hidden, retries once in 
     draft("settings", "s", { variant: "solo", versions: { v1: {} } }, [1]);
   }, "", true);
   await until(`document.querySelector('#primaryLabel')?.textContent.includes('v2 · latest') && document.querySelectorAll('#primaryBox iframe').length === 1`, "solo v2");
-  await click("#chatToggle");
+  // The chat column is open by default.
   await evaluate(STAGE_HARNESS);
   const pick = async (version: number) => {
     const held = (await evaluate(STAGED)).held;
@@ -588,7 +597,7 @@ async function navigatedAfterReady(mode: "blank" | "script", release?: "hidden" 
     await click(`.ws-card[data-variant="variant:solo"] .ws-card-title`);
   }
   await until(`document.querySelector('#variantTitle')?.textContent === 'solo' && document.querySelector('#primaryLabel')?.textContent.includes('v2 · latest') && document.querySelectorAll('#primaryBox iframe').length === 1 && document.querySelector('#primaryBox iframe').dataset.ready === document.querySelector('#primaryBox iframe').dataset.nonce`, "solo v2 ready");
-  await click("#chatToggle");
+  // The chat column is open by default.
   await evaluate(STAGE_HARNESS);
   await evaluate(`(() => { const gate = __gate; window.__report = null; __gate = (e) => e.data?.type === 'probe-report' ? (__report = e.data.got, true) : gate(e); })()`);
   await click(`#revisionList .ws-revision[data-version="1"]`);

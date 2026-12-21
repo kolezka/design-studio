@@ -103,7 +103,7 @@ test.skipIf(!claude)("marketplace-installed skill makes Sketch the canvas defaul
   expect(skill).toContain("Without background execution, an edit's publish notice says the check runs next and blocks new messages, then the check runs.");
   expect(skill).not.toContain("Without a background facility, say in the publish notice that the review runs next and is blocking, then run it.");
   // Finding 1: an explicit in-place edit targets only the named file and keeps history otherwise.
-  expect(skill).toContain("Only when the user explicitly asks to edit a named version in place, overwrite that one file and keep its existing `meta.versions` entry; never make a version its own parent, and never extend that permission to other versions.");
+  expect(skill).toContain("Only when the user explicitly asks to edit a named version in place, overwrite that one file and keep its existing `meta.versions` entry, with its `check` set back to `{\"status\": \"pending\"}`; never make a version its own parent, and never extend that permission to other versions.");
   expect(skill).toContain("A restore always adds a new version, even when the request says in place.");
   expect(skill).toContain("unless the user explicitly asks to edit that version in place");
   const check = skill.slice(steps[4], skill.indexOf("7. **Read the result.**"));

@@ -8,7 +8,12 @@ import { requestText, type Selection } from "../request";
  * What the next message asks for. Null means a plain refinement or project question.
  * Everything the prompt depends on is fixed here, so a retry cannot change its meaning.
  */
-export type Intent = { kind: "new-variant"; first: boolean } | { kind: "fork" } | { kind: "restore"; version: number } | null;
+export type Intent =
+  | { kind: "new-variant"; first: boolean }
+  /** `from` pins a revision picked on a card; without it the fork follows the revision on show. */
+  | { kind: "fork"; from?: VersionNode }
+  | { kind: "restore"; version: number }
+  | null;
 
 /** Captured when the user presses Send, so a retry repeats the same action. */
 export interface Captured {
@@ -33,7 +38,8 @@ export function buildPrompt(captured: Captured, description: string): Prompt | n
   return { context: prompt.context, text: `Canvas preview: ${preview.width}x${preview.height}, ${preview.theme}\n${prompt.text}` };
 }
 
-export function buildBody({ node, selection, intent }: Captured, description: string): Prompt | null {
+export function buildBody({ node: captured, selection, intent }: Captured, description: string): Prompt | null {
+  const node = intent?.kind === "fork" && intent.from ? intent.from : captured;
   if (intent?.kind === "new-variant" || !node) {
     if (intent && intent.kind !== "new-variant") return null;
     return { context: { scope: "project" }, text: projectText(intent, description) };

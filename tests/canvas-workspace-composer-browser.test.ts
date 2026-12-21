@@ -80,7 +80,7 @@ async function start(history = false, query = "", gate = false) {
   else {
     await shown("home", 1);
     expect(await evaluate(`document.querySelector('#workspaceError').hidden`)).toBe(true);
-    await click("#chatToggle");
+    // The chat column is open by default.
   }
 }
 
@@ -93,6 +93,15 @@ async function shown(target: string, version: number) {
 
 async function click(selector: string) {
   await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+}
+/** A real pointer click: unlike `click`, the driver refuses a hidden or covered control. */
+async function press(selector: string) {
+  await run("click", selector);
+}
+
+/** Picks "Edit this variant" in the intent picker, which cancels any other action. */
+async function cancelIntent() {
+  await evaluate(`(() => { const p = document.querySelector('#intentPicker'); p.value = 'edit'; p.dispatchEvent(new Event('change')); })()`);
 }
 
 async function type(text: string) {
@@ -186,7 +195,7 @@ browserTest("a fork draft survives a live advance and Retry uses the captured re
   await click("#light");
   expect(await evaluate(firstLine)).toBe("Canvas preview: 768x1024, light");
   expect(await evaluate(composer)).toMatchObject({ description: "A follow-up while sending", request: expect.stringContaining("fork design draft home/alpha (v3)") });
-  expect(await evaluate(`document.querySelector('#chatIntent').hidden`)).toBe(false);
+  expect(await evaluate(`document.querySelector('#intentPicker').value`)).toBe("fork");
   await evaluate(`settlePrompt(0, false)`);
   await until(`document.querySelector('.chat-message')?.dataset.delivery === 'failed'`);
   await click(".chat-retry");
@@ -196,16 +205,16 @@ browserTest("a fork draft survives a live advance and Retry uses the captured re
   await until(`document.querySelector('.chat-message')?.dataset.delivery === 'sent'`);
   expect(await evaluate(composer)).toMatchObject({ description: "A follow-up while sending", request: expect.stringContaining("fork design draft home/alpha (v3)") });
 
-  await click("#cancelIntent");
+  await cancelIntent();
   expect((await evaluate(composer)).description).toBe("");
   await click("#forkVariant");
   expect((await evaluate(composer)).description).toBe("");
 
-  // A new variant is a project prompt: current settings, no draft.
-  await click("#cancelIntent");
-  await click("#newVariant");
+  // A new variant is a project prompt: current settings, no draft. The editor offers it in the picker.
+  await cancelIntent();
+  await run("select", "#intentPicker", "new-variant");
   await type("A calmer direction");
-  await click("#send");
+  await press("#send");
   await until(`window.promptCalls.length === 3`);
   const project = await evaluate(`promptCalls[2].request`);
   expect(project.context).toEqual({ scope: "project" });
@@ -335,7 +344,8 @@ const staged = `(() => { const f = document.querySelector('#primaryBox iframe.st
 async function rightClickPreview() {
   // The bridge must be running in the frame, or the press reaches a page that cannot report it.
   await until(`!!${current}?.dataset.nonce && ${current}.dataset.ready === ${current}.dataset.nonce`);
-  const point = await evaluate(`(() => { const r = ${current}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  // agent-browser takes whole pixels only; the preview's centre rarely is one.
+  const point = await evaluate(`(() => { const r = ${current}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
   await run("mouse", "move", String(point.x), String(point.y));
   await run("mouse", "down", "right");
   await run("mouse", "up", "right");

@@ -1,5 +1,5 @@
 import type { WritingDraft } from "../shared/activity";
-import { isProjectContext, type ChatMessage, type Transport } from "../shared/chat";
+import { isProjectContext, type ChatMessage, type RevisionRef, type Transport } from "../shared/chat";
 import { announce, button, byId, create, onClick } from "./dom";
 import type { VersionNode } from "./graph/types";
 import type { PreviewSettings } from "./header";
@@ -24,6 +24,11 @@ export interface InspectorHandlers {
   /** Resolves with a delivery error, a refusal, or null once the session has the message. */
   onSend(description: string, id: string, context: CapturedContext): Promise<string | Refusal | null>;
   onDelivered?(context: CapturedContext): void;
+  /**
+   * Fills `card` for an agent message about a revision, from the draft data. False leaves the
+   * message as plain text, e.g. while the version is not on the canvas yet.
+   */
+  renderRevision?(revision: RevisionRef, card: HTMLElement, message: ChatMessage): boolean;
 }
 
 type Delivery = "sending" | "sent" | "seen" | "failed";
@@ -44,7 +49,12 @@ export class Inspector {
   private readonly selectors = create("details", "chat-selectors");
   private readonly selectorList = create("ul");
   private readonly activity = create("p", "chat-activity");
+  /** The last failed send, repeated where the log is out of sight (the floating console). */
+  private readonly failure = create("p", "chat-failure");
+  private failedItem: HTMLLIElement | null = null;
   private readonly shown = new Map<string, HTMLLIElement>();
+  /** Agent messages tied to a revision, redrawn when the drafts change. */
+  private readonly revisions = new Map<string, { message: ChatMessage; item: HTMLLIElement; text: HTMLElement; card: HTMLElement }>();
   private readonly drafts = new Map<unknown, Map<string, Draft>>();
   private transport: Transport = null;
   private writing: WritingDraft[] = [];
@@ -57,6 +67,9 @@ export class Inspector {
     this.activity.setAttribute("role", "status");
     this.log.before(this.activity);
     this.log.setAttribute("aria-relevant", "additions text");
+    this.failure.id = "sendFailure";
+    this.failure.hidden = true;
+    this.copyBox.after(this.failure);
     this.description.addEventListener("input", () => {
       if (this.draft) {
         this.draft.text = this.description.value;
@@ -173,15 +186,48 @@ export class Inspector {
 
   receive(message: ChatMessage): void {
     if (message.from === "agent") {
-      if (!this.shown.has(message.id)) this.append("agent", message.text, message.id);
+      if (!this.shown.has(message.id)) {
+        const item = this.append("agent", message.text, message.id, "", message.at);
+        if (message.revision) {
+          const entry = { message, item, text: item.querySelector<HTMLElement>(".chat-text")!, card: create("div", "rev-body") };
+          this.revisions.set(message.id, entry);
+          this.drawRevision(entry);
+        }
+      }
       const asked = message.replyTo && this.shown.get(message.replyTo);
       if (asked) mark(asked, "seen");
       return;
     }
     const context = message.context;
     const chip = !context ? "" : isProjectContext(context) ? "Project" : locationLabel(context.target, context.draft, context.version);
-    const item = this.shown.get(message.id) ?? this.append("user", message.text, message.id, chip);
+    const item = this.shown.get(message.id) ?? this.append("user", message.text, message.id, chip, message.at);
     if (item.dataset.delivery !== "seen") mark(item, "sent");
+  }
+
+  /** Redraws every revision card, e.g. after a check result or a new version arrived. */
+  refreshRevisions(): void {
+    for (const entry of this.revisions.values()) this.drawRevision(entry);
+  }
+
+  /** Marks an agent message as one the user has not seen yet. */
+  markUnread(id: string, unread: boolean): void {
+    const item = this.shown.get(id);
+    if (item) item.dataset.unread = String(unread);
+  }
+
+  private drawRevision({ message, item, text, card }: { message: ChatMessage; item: HTMLLIElement; text: HTMLElement; card: HTMLElement }): void {
+    const drawn = !!message.revision && !!this.handlers.renderRevision?.(message.revision, card, message);
+    item.classList.toggle("chat-revision", drawn);
+    text.classList.toggle("rev-detail", drawn);
+    if (drawn && !card.isConnected) item.prepend(card);
+    if (!drawn) card.remove();
+    // The card carries the speaker; the text becomes its detail line.
+    item.querySelector<HTMLElement>(".chat-who")!.hidden = drawn;
+    if (drawn) {
+      const actions = card.querySelector(".rev-actions");
+      if (actions) actions.before(text);
+      else card.append(text);
+    } else if (text.parentElement !== item) item.append(text);
   }
 
   private async send(): Promise<void> {
@@ -191,7 +237,7 @@ export class Inspector {
     const context = this.context;
     const revision = draft.revision;
     const id = freshId();
-    const item = this.append("user", text, id, scopeLabel(context.node));
+    const item = this.append("user", text, id, scopeLabel(context.node), Date.now());
     const retry = button("Retry", () => void deliver());
     retry.className = "chat-retry";
     retry.hidden = true;
@@ -214,10 +260,12 @@ export class Inspector {
       draft.sending = false;
       if (error !== null && !confirmed(item)) {
         mark(item, "failed", error);
+        this.showFailure(item, error, retry.isConnected ? retry : null);
         if (this.draft === draft && draft.revision === revision) this.copyBox.open = true;
         announce("Message not sent");
       } else {
         if (item.dataset.delivery === "sending") mark(item, "sent");
+        if (this.failedItem === item) this.showFailure(null);
         if (draft.revision === revision) {
           draft.text = "";
           draft.revision++;
@@ -238,10 +286,25 @@ export class Inspector {
     await deliver();
   }
 
-  private append(from: "user" | "agent", text: string, id: string, context = ""): HTMLLIElement {
+  private showFailure(item: HTMLLIElement | null, error = "", retry: HTMLButtonElement | null = null): void {
+    this.failedItem = item;
+    this.failure.hidden = !item;
+    if (!item) return void this.failure.replaceChildren();
+    const parts: (string | HTMLElement)[] = [`Not sent: ${error}`];
+    if (retry) {
+      const again = button("Retry", () => retry.click());
+      again.className = "chat-retry";
+      parts.push(" ", again);
+    }
+    this.failure.replaceChildren(...parts);
+  }
+
+  private append(from: "user" | "agent", text: string, id: string, context = "", at = 0): HTMLLIElement {
     const nearEnd = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 24;
     const item = create("li", `chat-message from-${from}`);
     item.dataset.id = id;
+    if (at) item.dataset.at = String(at);
+    if (from === "agent") item.append(create("span", "chat-who", at ? `Claude Code · ${clock(at)}` : "Claude Code"));
     if (context) item.append(create("span", "chat-chip", context));
     item.append(create("p", "chat-text", text));
     if (from === "user") item.append(create("span", "chat-delivery"));
@@ -286,7 +349,9 @@ const DELIVERY_TEXT: Record<Delivery, string> = {
 function mark(item: HTMLLIElement, delivery: Delivery, detail = ""): void {
   item.dataset.delivery = delivery;
   const label = item.querySelector<HTMLElement>(".chat-delivery");
-  if (label) setText(label, detail ? `${DELIVERY_TEXT[delivery]}: ${detail}` : DELIVERY_TEXT[delivery]);
+  const at = Number(item.dataset.at);
+  const time = at && delivery !== "sending" ? ` · ${clock(at)}` : "";
+  if (label) setText(label, detail ? `${DELIVERY_TEXT[delivery]}: ${detail}` : `${DELIVERY_TEXT[delivery]}${time}`);
   const retry = item.querySelector<HTMLButtonElement>(".chat-retry");
   if (retry) {
     if (delivery !== "failed" && label && document.activeElement === retry) {
@@ -295,6 +360,12 @@ function mark(item: HTMLLIElement, delivery: Delivery, detail = ""): void {
     }
     retry.hidden = delivery !== "failed";
   }
+}
+
+/** Local time of day, as the delivery lines show it. */
+export function clock(at: number): string {
+  const date = new Date(at);
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
 function confirmed(item: HTMLLIElement): boolean {

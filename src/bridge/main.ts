@@ -4,7 +4,7 @@
 //
 // The server bundles this file and inserts it at the top of the draft.
 import { isRecord } from "../shared/guards";
-import { MESSAGE, NONCE_PARAM, type ReadyMessage, type SelectedItem, type SelectionMessage } from "../shared/protocol";
+import { type EscapeMessage, MESSAGE, NONCE_PARAM, type ReadyMessage, type Rect, type SelectedItem, type SelectionMessage, type SelectionRectMessage } from "../shared/protocol";
 import { BoxDrag, elementsInside } from "./box-drag";
 import { Highlighter } from "./highlighter";
 import { selectorFor } from "./selector";
@@ -17,11 +17,14 @@ const nonce = new URLSearchParams(location.search).get(NONCE_PARAM);
 const highlighter = new Highlighter();
 const boxDrag = new BoxDrag();
 let selecting = false;
+/** The elements last reported, kept to report where they are after a scroll. */
+let picked: Element[] = [];
+let rectFrame = 0;
 /** False after a pointer press, so the focus it causes is not reported a second time. */
 let focusCameFromKeyboard = true;
 
 // A sandboxed draft cannot name its parent's origin, and the canvas checks the nonce.
-function post(message: ReadyMessage | SelectionMessage, transfer: Transferable[] = []): void {
+function post(message: ReadyMessage | SelectionMessage | SelectionRectMessage | EscapeMessage, transfer: Transferable[] = []): void {
   window.parent.postMessage(message, "*", transfer);
 }
 
@@ -43,10 +46,38 @@ function elementUnder(event: Event): Element | undefined {
   return event.composedPath().find((node): node is Element => node instanceof Element);
 }
 
+/** The box around `elements` in this viewport, or undefined when none has a size. */
+function rectOf(elements: Element[]): Rect | undefined {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const element of elements) {
+    const box = element.getBoundingClientRect();
+    if (!box.width && !box.height) continue;
+    left = Math.min(left, box.left);
+    top = Math.min(top, box.top);
+    right = Math.max(right, box.right);
+    bottom = Math.max(bottom, box.bottom);
+  }
+  return left === Infinity ? undefined : { x: left, y: top, width: right - left, height: bottom - top };
+}
+
 function report(target: EventTarget | null | undefined, fromContextMenu = false): void {
   const element = elementOf(target);
-  if (element) post({ type: MESSAGE.selection, context: fromContextMenu, nonce, ...describe(element, MAX_TEXT) });
+  if (!element) return;
+  picked = [element];
+  const rect = rectOf(picked);
+  post({ type: MESSAGE.selection, context: fromContextMenu, nonce, ...describe(element, MAX_TEXT), ...(rect ? { rect } : {}) });
 }
+
+/** After a scroll or resize, says once per frame where the picked elements are now. */
+function reportRect(): void {
+  if (!picked.length || rectFrame) return;
+  rectFrame = requestAnimationFrame(() => {
+    rectFrame = 0;
+    post({ type: MESSAGE.selectionRect, nonce, rect: rectOf(picked.filter((element) => element.isConnected)) ?? null });
+  });
+}
+document.addEventListener("scroll", reportRect, { capture: true, passive: true });
+window.addEventListener("resize", reportRect, { passive: true });
 
 function reportBox(elements: Element[]): void {
   const [first] = elements;
@@ -56,6 +87,8 @@ function reportBox(elements: Element[]): void {
     report(first);
     return;
   }
+  picked = elements;
+  const rect = rectOf(elements);
   post({
     type: MESSAGE.selection,
     context: false,
@@ -63,6 +96,7 @@ function reportBox(elements: Element[]): void {
     selector: `${elements.length} elements`,
     text: elements.map(textOf).filter(Boolean).join(" · ").slice(0, MAX_TEXT),
     items: elements.map((element) => describe(element, MAX_ITEM_TEXT)),
+    ...(rect ? { rect } : {}),
   });
 }
 
@@ -226,6 +260,8 @@ document.addEventListener(
     if (!selecting) return;
     if (event.key === "Escape") {
       highlighter.clear();
+      // The canvas's own Escape handler never sees a key pressed in here.
+      post({ type: MESSAGE.escape, nonce });
     } else if (event.key.startsWith("Arrow")) {
       silence(event);
       const next = neighbour(highlighter.current ?? startingPoint(event), event.key);

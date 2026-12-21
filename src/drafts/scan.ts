@@ -1,4 +1,5 @@
 // Reads `.design/drafts/<target>/<draft>/v<N>.html` into draft summaries.
+import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type DraftMeta, type DraftSummary, isDraftName, type TargetDrafts, versionOfFile } from "../shared/drafts";
@@ -61,7 +62,24 @@ function readDraft(target: string, id: string, dir: string, symlinks: Symlinks):
   if (!versions.length) return null;
   versions.sort((a, b) => a - b);
   const { meta, error } = readMeta(dir, symlinks);
-  return { target, id, meta, metaError: error, versions, versionHashes, createdAt: earliestCreation(times) };
+  const versionDigests = checkedDigests(dir, versions, meta, symlinks);
+  return { target, id, meta, metaError: error, versions, versionHashes, versionDigests, createdAt: earliestCreation(times) };
+}
+
+/** Hashes only the files whose check names a hash, so the canvas can tell a stale check from a current one. */
+function checkedDigests(dir: string, versions: number[], meta: DraftMeta, symlinks: Symlinks): Record<string, string> {
+  const digests: Record<string, string> = {};
+  const entries = isRecord(meta.versions) ? meta.versions : {};
+  for (const version of versions) {
+    const entry = entries[`v${version}`];
+    if (!isRecord(entry) || !isRecord(entry.check) || typeof entry.check.sha256 !== "string") continue;
+    try {
+      digests[String(version)] = createHash("sha256").update(readRegularFile(join(dir, `v${version}.html`), symlinks)).digest("hex");
+    } catch (error) {
+      console.error(`Cannot hash version ${join(dir, `v${version}.html`)}:`, error);
+    }
+  }
+  return digests;
 }
 
 type FileTimes = { birthtimeMs: number; mtimeMs: number };

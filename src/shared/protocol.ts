@@ -13,7 +13,25 @@ export const MESSAGE = {
   ready: "design-studio:ready",
   /** Draft to canvas: the user picked one or more elements. */
   selection: "design-studio:selection",
+  /** Draft to canvas: the picked elements moved, e.g. after a scroll. */
+  selectionRect: "design-studio:selection-rect",
+  /** Draft to canvas: Escape was pressed in select mode, with the focus inside the draft. */
+  escape: "design-studio:escape",
 } as const;
+
+/** A box in the draft's viewport, in CSS pixels. */
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface SelectionRectMessage {
+  type: typeof MESSAGE.selectionRect;
+  nonce: string | null;
+  rect: Rect | null;
+}
 
 /** Query parameter that ties a draft's messages to the frame load that produced them. */
 export const NONCE_PARAM = "ds_nonce";
@@ -39,6 +57,11 @@ export interface ThemeMessage {
   theme: "light" | "dark";
 }
 
+export interface EscapeMessage {
+  type: typeof MESSAGE.escape;
+  nonce: string | null;
+}
+
 export interface ReadyMessage {
   type: typeof MESSAGE.ready;
   nonce: string | null;
@@ -53,4 +76,6 @@ export interface SelectionMessage {
   text: string;
   /** Present when a dragged box picked several elements. */
   items?: SelectedItem[];
+  /** Where the picked elements are, so the canvas can outline them over the preview. */
+  rect?: Rect;
 }
