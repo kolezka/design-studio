@@ -706,16 +706,16 @@ export class WorkspaceView {
         else if (node.version === comparedHere) pick.append(create("span", "ab ab-b", "B"));
         else if (this.newer?.view === viewOf(node) && this.newer.version === node.version) pick.append(create("span", "ws-new-dot"));
         pick.append(create("span", "ws-rev-num", `v${node.version}`));
-        const note = writing
-          ? "writing…"
-          : info.check?.status === "pending"
-            ? `${this.newer?.version === node.version ? "new · " : ""}pending`
-            : info.change || (node.key === latest?.key ? "latest" : "");
+        // The change note is what the contract puts on the strip; a pending check shows as data-state.
+        const pendingCheck = info.check?.status === "pending";
+        const text = info.change || (pendingCheck ? "pending" : node.key === latest?.key ? "latest" : "");
+        const note = writing ? "writing…" : `${pendingCheck && this.newer?.version === node.version ? "new · " : ""}${text}`;
         if (note) {
           const span = create("span", "ws-note", note);
-          if (info.change && note === info.change) span.title = info.change;
+          if (info.change && !writing) span.title = info.change;
           pick.append(span);
         }
+        if (!writing && pendingCheck && info.change) pick.append(create("span", "visually-hidden", ", checks pending"));
         pick.addEventListener("click", () => this.inspect(node.key === latest?.key ? null : node.version));
         item.append(pick);
         return item;

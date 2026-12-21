@@ -121,7 +121,7 @@ test.skipIf(!enabled)("the revision strip and the overview show change notes and
   await click(`#variantTabs button[data-variant="variant:alpha"]`);
   await until(`document.querySelectorAll('#revisionList .ws-revision').length === 3`, "alpha strip");
   expect(await evaluate(`[...document.querySelectorAll('#revisionList .ws-revision')].map(b => [b.dataset.version, b.querySelector('.ws-note')?.textContent ?? '', b.dataset.state ?? ''])`))
-    .toEqual([["3", "pending", "pending"], ["2", "Trend under the map", ""], ["1", "First cut", ""]]);
+    .toEqual([["3", "Health in the header", "pending"], ["2", "Trend under the map", ""], ["1", "First cut", ""]]);
 
   await click("#boardButton");
   await until(`document.querySelector('#workspace').dataset.screen === 'board' && document.querySelectorAll('.ws-card').length === 2`, "overview");
