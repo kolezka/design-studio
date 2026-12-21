@@ -495,6 +495,7 @@ export class WorkspaceView {
     // Theme and size sit in the preview toolbar while there is a preview, else in the app bar.
     const controls = byId(editor ? "previewControls" : "headActions");
     for (const nav of [byId("light").parentElement!, byId("desktop").parentElement!]) if (nav.parentElement !== controls) controls.append(nav);
+    this.placeDock(editor);
     if (editor) this.renderEditor();
     else this.clearEditor();
     // An offer is settled once its result is on show, however the user got there.
@@ -507,6 +508,19 @@ export class WorkspaceView {
     this.renderChatHead();
     this.renderNotice(shown);
     this.renderConsoleStatus();
+  }
+
+  /**
+   * The collapsed chat's console floats over the preview in the editor, and over the whole
+   * surface elsewhere: the overview and the empty screen need a composer and a way back too.
+   */
+  private placeDock(editor: boolean): void {
+    const dock = byId("consoleDock");
+    const home = editor ? this.editor.querySelector<HTMLElement>(".ws-stage-wrap")! : byId("workspaceSurface");
+    if (dock.parentElement === home) return;
+    const focused = document.activeElement;
+    home.append(dock);
+    if (focused instanceof HTMLElement && focused !== document.activeElement && focused.isConnected) focused.focus({ preventScroll: true });
   }
 
   /** "View v7 · pending": the newest result the user is not looking at. */

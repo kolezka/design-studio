@@ -932,6 +932,11 @@ button.link:hover {
   pointer-events: none;
 }
 
+/* Outside the editor the console floats over the overview: its last row stays reachable. */
+.workspace[data-chat="collapsed"] .ws-board-scroll {
+  padding-bottom: 112px;
+}
+
 .ws-dock > * {
   pointer-events: auto;
   max-width: 880px;
