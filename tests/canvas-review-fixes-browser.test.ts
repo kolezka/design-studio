@@ -180,9 +180,10 @@ test.skipIf(!enabled)("the floating console shows a non-edit intent and a failed
   await click("#chatToggle");
   expect(await visible("#intentPicker")).toBe(true);
   expect(await evaluate(`document.querySelector('#intentPicker').selectedOptions[0].textContent`)).toBe("Fork from v3");
+  // The server cannot be reached, so the send fails; its Retry must be reachable from the console.
+  await run("network", "route", "**/api/prompt", "--abort");
   await run("fill", "#description", "A darker map");
   await run("press", "Enter");
-  // No session is connected, so the send fails; its Retry must be reachable from the console.
   await until(`document.querySelector('.chat-message')?.dataset.delivery === 'failed'`, "failed send");
   expect(await visible("#consoleDock .chat-retry")).toBe(true);
   expect(await visible("#consoleDock #copy")).toBe(true);

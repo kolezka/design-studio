@@ -390,6 +390,8 @@ export class CanvasApp {
     }
     picker.value = value;
     picker.title = intentLabel(this.intent, shown);
+    // The console shows the picker only for an action other than a plain edit, so Send never hides one.
+    byId("intentField").dataset.intent = value;
     byId("intentField").hidden = this.history;
   }
 

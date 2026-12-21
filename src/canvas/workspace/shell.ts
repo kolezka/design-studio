@@ -18,6 +18,8 @@ export class WorkspaceShell {
   private readonly inspector = byId("inspector");
   private readonly context = document.querySelector<HTMLElement>("#inspector .chat-context")!;
   private readonly compose = document.querySelector<HTMLElement>("#inspector .chat-compose")!;
+  /** Copy and the last send failure go with the composer: a failed send needs Retry or Copy at hand. */
+  private readonly extras = [byId("copyBox"), byId("sendFailure")];
   private readonly slot = byId("consoleSlot");
   private readonly dock = byId("consoleDock");
 
@@ -89,8 +91,9 @@ export class WorkspaceShell {
     if (inColumn) {
       if (this.context.parentElement !== this.inspector) log.after(this.context);
       if (this.compose.parentElement !== this.inspector) this.context.after(this.compose);
+      if (this.extras[0]!.parentElement !== this.inspector) this.compose.after(...this.extras);
     } else if (this.context.parentElement !== this.slot) {
-      this.slot.append(this.context, this.compose);
+      this.slot.append(this.context, this.compose, ...this.extras);
     }
     if (focused instanceof HTMLElement && focused !== document.activeElement && focused.isConnected) focused.focus({ preventScroll: true });
   }

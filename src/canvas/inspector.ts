@@ -49,6 +49,9 @@ export class Inspector {
   private readonly selectors = create("details", "chat-selectors");
   private readonly selectorList = create("ul");
   private readonly activity = create("p", "chat-activity");
+  /** The last failed send, repeated where the log is out of sight (the floating console). */
+  private readonly failure = create("p", "chat-failure");
+  private failedItem: HTMLLIElement | null = null;
   private readonly shown = new Map<string, HTMLLIElement>();
   /** Agent messages tied to a revision, redrawn when the drafts change. */
   private readonly revisions = new Map<string, { message: ChatMessage; item: HTMLLIElement; text: HTMLElement; card: HTMLElement }>();
@@ -64,6 +67,9 @@ export class Inspector {
     this.activity.setAttribute("role", "status");
     this.log.before(this.activity);
     this.log.setAttribute("aria-relevant", "additions text");
+    this.failure.id = "sendFailure";
+    this.failure.hidden = true;
+    this.copyBox.after(this.failure);
     this.description.addEventListener("input", () => {
       if (this.draft) {
         this.draft.text = this.description.value;
@@ -254,10 +260,12 @@ export class Inspector {
       draft.sending = false;
       if (error !== null && !confirmed(item)) {
         mark(item, "failed", error);
+        this.showFailure(item, error, retry.isConnected ? retry : null);
         if (this.draft === draft && draft.revision === revision) this.copyBox.open = true;
         announce("Message not sent");
       } else {
         if (item.dataset.delivery === "sending") mark(item, "sent");
+        if (this.failedItem === item) this.showFailure(null);
         if (draft.revision === revision) {
           draft.text = "";
           draft.revision++;
@@ -276,6 +284,19 @@ export class Inspector {
       if (this.draft === draft) this.updateComposer();
     };
     await deliver();
+  }
+
+  private showFailure(item: HTMLLIElement | null, error = "", retry: HTMLButtonElement | null = null): void {
+    this.failedItem = item;
+    this.failure.hidden = !item;
+    if (!item) return void this.failure.replaceChildren();
+    const parts: (string | HTMLElement)[] = [`Not sent: ${error}`];
+    if (retry) {
+      const again = button("Retry", () => retry.click());
+      again.className = "chat-retry";
+      parts.push(" ", again);
+    }
+    this.failure.replaceChildren(...parts);
   }
 
   private append(from: "user" | "agent", text: string, id: string, context = "", at = 0): HTMLLIElement {

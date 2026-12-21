@@ -970,6 +970,26 @@ button.link:hover {
   display: none;
 }
 
+.ws-console .intent:not([hidden]):not([data-intent="edit"]) {
+  display: inline-flex;
+  flex: none;
+}
+
+/* The column's log carries Retry; the console repeats the last failure, and opens Copy with it. */
+#inspector .chat-failure, .ws-console .chat-copy:not([open]) {
+  display: none;
+}
+
+.ws-console .chat-copy, .ws-console .chat-failure {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.ws-console .chat-failure {
+  color: var(--warn);
+  font-size: 12px;
+}
+
 .ws-console .chat-compose {
   flex: 1 1 12rem;
   min-width: 0;
