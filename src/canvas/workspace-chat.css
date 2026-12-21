@@ -1403,6 +1403,24 @@ button.link:hover {
     display: none;
   }
 
+  /* There they wrap under the brand instead of pushing the page sideways. */
+  header:not(:has(~ .workspace:not([hidden]))) {
+    height: auto;
+    min-height: 48px;
+    flex-wrap: wrap;
+    padding-block: 8px;
+  }
+
+  .topline {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 48px;
+  }
+
+  .topline .hint-inline {
+    display: none;
+  }
+
   .workspace {
     flex-direction: column;
     height: calc(100dvh - 48px);

@@ -244,6 +244,7 @@ test.skipIf(!enabled)("history at phone width keeps the theme and size controls"
   await start("&static=1&view=history", { viewport: ["390", "844"] });
   await until(`document.querySelectorAll('.node').length >= 4`, "graph");
   expect({ light: await visible("#light"), desktop: await visible("#desktop") }).toEqual({ light: true, desktop: true });
+  expect(await evaluate(`[document.documentElement.scrollWidth, document.querySelector('#desktop').getBoundingClientRect().right <= innerWidth]`)).toEqual([390, true]);
   await click("#dark");
   await until(`document.querySelector('#dark').getAttribute('aria-current') === 'page'`, "dark picked", 20);
 }, 60_000);
