@@ -22,12 +22,16 @@ export interface VersionInfo {
 const MAX_LINE = 240;
 const STATUSES: readonly string[] = ["pending", "passed", "failed"];
 
-export function versionInfo(node: Pick<VersionNode, "meta" | "metaError" | "version">): VersionInfo {
+export function versionInfo(node: Pick<VersionNode, "meta" | "metaError" | "version" | "versionDigests">): VersionInfo {
   const none: VersionInfo = { change: "", check: null };
   if (node.metaError || !isRecord(node.meta.versions)) return none;
   const entry = node.meta.versions[`v${node.version}`];
   if (!isRecord(entry)) return none;
-  return { change: oneLine(entry.change), check: readCheck(entry.check) };
+  // A result for other content (the file was rewritten in place since) is no result for this file.
+  // A check without `sha256`, as older meta files have, cannot be tied to the file and stands as written.
+  const sha256 = isRecord(entry.check) && typeof entry.check.sha256 === "string" ? entry.check.sha256.trim().toLowerCase() : "";
+  const current = !sha256 || node.versionDigests?.[String(node.version)] === sha256;
+  return { change: oneLine(entry.change), check: current ? readCheck(entry.check) : null };
 }
 
 function readCheck(value: unknown): CheckResult | null {

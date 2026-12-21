@@ -26,7 +26,7 @@
     "v2": {
       "parent": { "draft": "two-column", "version": 1 },
       "change": "Denser rows after feedback",
-      "check": { "status": "passed", "at": "2026-12-20T22:58:00Z", "summary": "1440x900 dark: no page errors" }
+      "check": { "status": "passed", "at": "2026-12-20T22:58:00Z", "summary": "1440x900 dark: no page errors", "sha256": "<hash of the file checked>" }
     }
   },
   "tokens": "zinc neutrals, indigo accent, system fonts, 8px radius",
@@ -39,7 +39,7 @@
 - `proposed`: everything shown that the code does not have yet, one line each with what it would need. Empty list when there is nothing.
 - `tokens`: only while no design system exists.
 - `versions.vN.change`: optional. One line, at most about 100 characters, saying what this version changed against its parent. The canvas shows it on the revision strip, the variant cards and the revision cards in the chat. Write it with every new version.
-- `versions.vN.check`: optional. The result of the last check of this exact file: `{"status": "pending" | "passed" | "failed", "at": "<ISO 8601 time>", "summary": "<one line>"}`. `status` is required; `at` and `summary` are optional. Set `"pending"` when you publish a version whose check is still running, and replace it with `"passed"` or `"failed"` and a one-line summary (size, theme, what was seen) when the check finishes. Record a result only for the file you checked, and never `"passed"` for a page error, a missing or failed image, or a file that changed during the check.
+- `versions.vN.check`: optional. The result of the last check of this exact file: `{"status": "pending" | "passed" | "failed", "at": "<ISO 8601 time>", "summary": "<one line>", "sha256": "<hex>"}`. `status` is required; `at`, `summary` and `sha256` are optional. `sha256` is the hash of the file the check read (`shasum -a 256 vN.html`); write it with every `passed` or `failed` result. The canvas compares it with the file on disk and shows no result when they differ, so a file rewritten in place never shows the old result. A check without `sha256` cannot be tied to the file and is shown as written. Set `"pending"` when you publish a version whose check is still running, and replace it with `"passed"` or `"failed"` and a one-line summary (size, theme, what was seen) when the check finishes. When you rewrite a version in place, set its `check` back to `{"status": "pending"}` in the same step. Record a result only for the file you checked, and never `"passed"` for a page error, a missing or failed image, or a file that changed during the check.
 
 Both fields are additive: meta files without them stay valid, and other keys in a version entry are ignored. A version entry with only `change` or `check` and no `parent` still marks a root, so keep the `parent` you would write anyway.
 
