@@ -722,10 +722,18 @@ export class WorkspaceView {
     const bar = byId("compareBar");
     const others = view.revisions.filter((node) => node.key !== shown?.key && !this.pending.has(node.key));
     // Other variants' latest revisions can be B too: a whole direction against this one.
-    const elsewhere = this.variants
-      .filter((variant) => variant.key !== this.variantKey)
+    const otherVariants = this.variants.filter((variant) => variant.key !== this.variantKey);
+    const elsewhere = otherVariants
       .flatMap((variant) => variant.views.map((entry) => ({ variant, node: latestUsable(entry, this.pending) })))
       .filter((entry): entry is { variant: VariantEntry; node: VersionNode } => !!entry.node);
+    // A B the user picked stays B after its variant publishes a newer latest.
+    const picked = this.compareVersion;
+    if (typeof picked === "string" && !elsewhere.some((entry) => entry.node.key === picked)) {
+      for (const variant of otherVariants) {
+        const node = variant.views.flatMap((entry) => entry.revisions).find((entry) => entry.key === picked && !this.pending.has(entry.key));
+        if (node) elsewhere.push({ variant, node });
+      }
+    }
     const off = !this.comparing || !shown || (!others.length && !elsewhere.length);
     this.editor.dataset.comparing = String(!off);
     byId("primaryCap").hidden = off;
@@ -749,7 +757,10 @@ export class WorkspaceView {
       ? elsewhere.find((entry) => entry.node.key === this.compareVersion)?.node
       : others.find((node) => node.version === this.compareVersion)) ?? fallback;
     const sameView = viewOf(against) === viewOf(shown);
-    this.compareVersion = sameView ? against.version : against.key;
+    // After a swap A still shows the old revision until the new one loads; B keeps the pick meanwhile.
+    const loading = this.targetNode();
+    const waiting = this.compareVersion === shown.version && !!loading && loading.key !== shown.key;
+    if (!waiting) this.compareVersion = sameView ? against.version : against.key;
     const variant = this.activeVariant();
     const name = (node: VersionNode, owner = variant) => `${owner ? this.titleOf(owner) : titleOf(node)} · v${node.version}`;
     byId<HTMLSelectElement>("compareA").replaceChildren(

@@ -201,6 +201,10 @@ test.skipIf(!enabled)("compare: swapping A=v3 with B=v1 gives A=v1 and B=v3", as
   await click("#compareSwap");
   await until(`document.querySelector('#primaryBox iframe:not(.staged)')?.getAttribute('src').includes('/home/a/v1.html')`, "v1 as A");
   expect(await evaluate(`({ a: document.querySelector('#compareA').value, b: document.querySelector('#compareWith').value })`)).toEqual({ a: "1", b: "3" });
+  // And back: B=v3 is the latest, so A follows the latest again.
+  await click("#compareSwap");
+  await until(`document.querySelector('#primaryBox iframe:not(.staged)')?.getAttribute('src').includes('/home/a/v3.html')`, "v3 as A again");
+  expect(await evaluate(`({ a: document.querySelector('#compareA').value, b: document.querySelector('#compareWith').value })`)).toEqual({ a: "3", b: "1" });
 }, 60_000);
 
 test.skipIf(!enabled)("compare keeps B on another variant's revision when that variant publishes a newer one", async () => {
