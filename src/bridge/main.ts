@@ -13,7 +13,9 @@ const MAX_TEXT = 200;
 const MAX_ITEM_TEXT = 120;
 const MAX_ITEMS = 20;
 
-const nonce = new URLSearchParams(location.search).get(NONCE_PARAM);
+// MCP previews use srcdoc, which has no query string. Each new frame has its own name.
+const embedded = location.href === "about:srcdoc";
+const nonce = embedded ? window.name : new URLSearchParams(location.search).get(NONCE_PARAM);
 const highlighter = new Highlighter();
 const boxDrag = new BoxDrag();
 let selecting = false;
@@ -226,7 +228,15 @@ document.addEventListener(
 document.addEventListener(
   "click",
   (event) => {
-    if (!selecting) return;
+    if (!selecting) {
+      // In srcdoc even a hash link can navigate to the host URL and lose the preview.
+      if (!embedded) return;
+      const href = elementUnder(event)?.closest("a[href]")?.getAttribute("href");
+      if (href == null) return;
+      event.preventDefault();
+      if (href.startsWith("#")) document.getElementById(href.slice(1))?.scrollIntoView();
+      return;
+    }
     silence(event);
     if (!boxDrag.swallowClick()) report(elementUnder(event));
   },

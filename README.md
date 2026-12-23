@@ -26,6 +26,10 @@ Start a new Claude Code session in your project and describe a screen that makes
 
 Claude builds the drafts and gives you a local canvas link.
 
+## OpenClaw
+
+Ask for [Design Studio as an MCP App](openclaw/README.md) by name to start a task, for example “Design a settings screen in Design Studio.” Compare drafts in the conversation panel. Follow-up edits to that task do not need the name again. Select an element, attach it to the next message and describe the change in OpenClaw's own chat. This variant has its own stdio command and workspace skill. It does not require the Claude Code channel or a running canvas.
+
 ## Every direction side by side
 
 **All** shows every variant as a card: its latest revision, what it is trying, and what changed last. Open one to keep refining it, fork it to try another idea without losing the first, or start a new variant from the chat.
