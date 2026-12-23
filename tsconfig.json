@@ -13,5 +13,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "tests/unit"]
+  "include": ["src", "openclaw/src", "tests/unit", "tests/mcp-app-browser.test.ts"]
 }

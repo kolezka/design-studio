@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Design Studio</title>
+  <style>/* STYLES */</style>
+</head>
+<body>
+  <header>
+    <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="3" width="14" height="14" rx="3"/><rect x="8" y="8" width="14" height="14" rx="3" fill="var(--accent)" stroke="none"/><path d="M12 15h6m-3-3v6" stroke="var(--paper)"/></svg>
+    <h1>Design Studio</h1>
+    <button id="refresh" disabled>Refresh</button>
+  </header>
+  <p id="status" role="status">Connecting to OpenClaw…</p>
+  <main hidden id="studio">
+    <div class="tools">
+      <button id="select-element" aria-pressed="false">Select element</button>
+      <button id="compare" aria-pressed="false">Compare</button>
+      <select id="size" aria-label="Preview width"><option value="0">Fit panel</option><option value="390">390 px</option><option value="1440">1440 px</option></select>
+    </div>
+    <section id="selection" hidden aria-label="Selected element">
+      <div class="tools"><strong>Selection</strong><button id="clear">Clear selection</button><button id="attach">Attach to chat</button></div>
+      <code id="reference"></code>
+      <p id="receipt" role="status"></p>
+    </section>
+    <div id="previews">
+      <article><label>Revision<select id="revision"></select></label><p></p><div class="stage"></div></article>
+      <article hidden><label>Compare with<select id="other"></select></label><p></p><div class="stage"></div></article>
+    </div>
+  </main>
+  <script>/* SCRIPT */</script>
+</body>
+</html>

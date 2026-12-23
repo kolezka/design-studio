@@ -3,7 +3,7 @@
 ## Tests
 
 ```bash
-bun install          # dev tools only: TypeScript and Bun's types
+bun install          # dev tools and the separate OpenClaw workspace
 bun run typecheck
 bun run test:unit    # graph and layout logic, no browser, under a second
 bun test             # everything, about a minute
@@ -60,7 +60,7 @@ bun scripts/bump-version.ts patch
 | `skills/design-studio` | Instructions for the model. No code | |
 | `scripts` | Repository upkeep, such as the version bump. Not part of the tool | Bun |
 
-There is no build step. The server bundles `src/canvas/main.ts` and `src/bridge/main.ts` in memory with `Bun.build` when it starts, so an installed plugin needs only Bun and no `node_modules`. `src/` must stay free of runtime dependencies for that reason.
+There is no build step. The server bundles `src/canvas/main.ts` and `src/bridge/main.ts` in memory with `Bun.build` when it starts, so an installed plugin needs only Bun and no `node_modules`. `src/` must stay free of runtime dependencies for that reason. The separate [OpenClaw adapter](../openclaw/README.md) keeps its MCP SDK dependencies under `openclaw/` and imports shared draft and browser code from `src/`, never the reverse.
 
 Code under `src/canvas/graph` and `src/canvas/layout.ts` takes plain data and returns plain data. Put new graph rules there and cover them in `tests/unit`, where a test takes milliseconds instead of a browser start.
 
